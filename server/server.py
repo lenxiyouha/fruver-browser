@@ -390,9 +390,17 @@ def render_with_browser(target):
             except Exception:
                 link.decompose()
 
-    # 移除 script / noscript / CSP / 非法跳转，避免手机端二次请求源站
-    for tag in soup.find_all(["script", "noscript", "iframe"]):
+    # 移除 script / noscript / iframe / 内联 SVG 脚本，杜绝手机端二次请求源站
+    for tag in soup.find_all(["script", "noscript", "iframe", "object", "embed", "svg"]):
         tag.decompose()
+    # 移除所有 on* 事件属性（onclick/onerror/onload...），这些会在手机端
+    # 动态构造并请求第三方域名，正是 waqy.qyoudp 这类畸形域名报错的来源
+    for el in soup.find_all(True):
+        for attr in list(el.attrs):
+            if attr.lower().startswith("on"):
+                del el[attr]
+            elif attr.lower() in ("srcdoc", "formaction", "xlink:href"):
+                del el[attr]
     for meta in soup.find_all("meta"):
         if "content-security-policy" in str(meta.get("http-equiv", "")).lower():
             meta.decompose()
