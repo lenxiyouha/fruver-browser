@@ -29,6 +29,8 @@ import gzip
 import json
 import shutil
 import base64
+import socket
+import html as html_lib
 import threading
 import subprocess
 import mimetypes
@@ -50,6 +52,7 @@ except Exception:
     sync_playwright = None
 
 # ---------------------------------------------------------------- 配置
+SERVER_VERSION = "2.0.0+2"
 HOST = os.environ.get("FRUVER_HOST", "0.0.0.0")
 PORT = int(os.environ.get("FRUVER_PORT", "8899"))
 DATA_DIR = Path(os.environ.get("FRUVER_DATA", "./fruver_data"))
@@ -182,6 +185,57 @@ def human_size(n):
             return f"{n:.1f}{unit}"
         n /= 1024
     return f"{n:.1f}TB"
+
+
+# ---------------------------------------------------------------- 安全抓取（防 DNS 污染 / HTTP 劫持）
+# 常见有效顶级域名白名单：用于识别被注入的畸形域名（如 waqy.qyoudp）
+COMMON_TLDS = {
+    "com", "cn", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "name",
+    "io", "co", "ai", "app", "dev", "me", "tv", "cc", "ws", "gg", "ly", "to",
+    "xyz", "top", "site", "online", "tech", "club", "shop", "vip", "work", "live",
+    "icu", "pw", "su", "am", "fm", "so", "la", "sh", "in", "link", "click", "space",
+    "us", "uk", "jp", "kr", "de", "fr", "ru", "ca", "au", "sg", "hk", "tw", "mo",
+    "id", "th", "vn", "ph", "my", "nz", "za", "mx", "br", "ar", "cl", "col", "pe",
+    "it", "es", "nl", "se", "no", "fi", "dk", "pl", "ch", "at", "be", "cz", "gr",
+    "tr", "ir", "il", "ae", "sa", "eg", "ng", "ke", "eu", "pro", "cat", "asia",
+}
+
+
+def _is_malformed_host(host):
+    """判断域名是否畸形（疑似 DNS 污染 / 劫持注入的假域名）。"""
+    if not host:
+        return True
+    host = host.lower().rstrip(".")
+    if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", host):  # 纯 IP 视为正常
+        return False
+    parts = host.split(".")
+    if len(parts) < 2:
+        return True
+    return parts[-1] not in COMMON_TLDS
+
+
+def friendly_error_page(title, lines):
+    """生成对用户友好的错误页，避免把裸异常文本直接暴露给 WebView。"""
+    esc = html_lib.escape
+    li = "".join(f"<li>{esc(str(x))}</li>" for x in lines)
+    html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>fruver · 无法加载</title>
+<style>
+body{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+margin:0;padding:36px 20px;background:#f5f6f8;color:#1f2329;line-height:1.7}}
+.card{{max-width:560px;margin:0 auto;background:#fff;border-radius:14px;
+padding:24px;box-shadow:0 2px 12px rgba(0,0,0,.06)}}
+h1{{font-size:20px;margin:0 0 12px;color:#d93025}}
+ul{{padding-left:20px;margin:12px 0;color:#4e5969;font-size:14px;word-break:break-all}}
+.tip{{margin-top:16px;padding:12px 14px;background:#e8f3ff;border-radius:8px;
+font-size:13px;color:#1d6fd0}}
+</style></head><body><div class="card">
+<h1>{esc(title)}</h1>
+<ul>{li}</ul>
+<div class="tip">若「本机网络」能打开而「服务器网络」不行，说明服务器出口存在 DNS 污染或 HTTP 劫持。可在服务器执行 <code>bash diagnose.sh</code> 排查，或在「设置」里切换网络模式对比。</div>
+</div></body></html>"""
+    return html.encode("utf-8")
 
 
 # ---------------------------------------------------------------- 真实浏览器渲染引擎
@@ -365,26 +419,46 @@ def health():
     return jsonify({
         "ok": True,
         "service": "fruver-server",
-        "version": "1.0.0",
+        "version": SERVER_VERSION,
         "time": datetime.now(timezone.utc).isoformat(),
         "ffmpeg": tool_exists("ffmpeg"),
-        "yt_dlp": tool_exists("yt-dlp") or tool_exists("yt-dlp") or tool_exists("youtube-dl"),
+        "yt_dlp": tool_exists("yt-dlp") or tool_exists("youtube-dl"),
         "ttl_hours": TTL_HOURS,
+        "token_auth": bool(ACCESS_TOKEN),
+        "render": RENDER_ENABLED,
+        "playwright": _PLAYWRIGHT_AVAILABLE,
     })
 
 
 # ---------------------------------------------------------------- 路由: 网页代理(服务器网络)
 # 注意: 这是通用明文代理, 建议配合 FRUVER_TOKEN 与内网/防火墙使用。
 def _static_rewrite(target, current_token):
-    """回退方案：静态抓取 + 链接重写（带 token）。"""
+    """回退方案：静态抓取 + 链接重写（带 token）。逐步跟踪重定向并拦截畸形域名。"""
     headers = {
         "User-Agent": DESKTOP_UA,
         "Accept-Encoding": "identity",
     }
-    resp = requests.get(
-        target, headers=headers, timeout=FETCH_TIMEOUT,
-        stream=True, allow_redirects=True, verify=False,
-    )
+    # 手动跟踪重定向，检测被注入的畸形域名（DNS 污染 / HTTP 劫持）
+    cur = target
+    resp = None
+    for _ in range(8):
+        r = requests.get(
+            cur, headers=headers, timeout=FETCH_TIMEOUT,
+            stream=True, allow_redirects=False, verify=False,
+        )
+        if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+            nxt = urljoin(r.url, r.headers["Location"])
+            host = urlparse(nxt).hostname or ""
+            if _is_malformed_host(host):
+                raise RuntimeError(
+                    f"目标网址被重定向到畸形域名「{host}」，疑似服务器网络存在 DNS 污染或 HTTP 劫持，已拦截。"
+                )
+            cur = nxt
+            continue
+        resp = r
+        break
+    if resp is None:
+        raise RuntimeError("重定向次数过多，可能陷入循环或被劫持。")
     content_type = resp.headers.get("Content-Type", "application/octet-stream")
     body = resp.content[:MAX_PROXY_BYTES]
 
@@ -450,23 +524,29 @@ def proxy():
     current_token = request.args.get("token") or request.headers.get("X-Token", "")
 
     # 优先：真实浏览器渲染 + 资源内联（图片/CSS 内联，UI 完整，版本新）
+    render_error = ""
     if RENDER_ENABLED and p.scheme in ("http", "https"):
         try:
             with _render_lock:
                 body, _ = render_with_browser(target)
             return _send(body, "text/html; charset=utf-8", 200)
         except Exception as e:
+            render_error = str(e)[:300]
             app.logger.warning(f"render failed ({e}), fallback to static rewrite")
 
     # 回退：静态重写
     try:
         body, content_type, status = _static_rewrite(target, current_token)
         # 非 HTML 资源（图片/JS/CSS 等）直接回传
-        if "text/html" not in content_type:
-            return _send(body, content_type, status)
         return _send(body, content_type, status)
     except Exception as e:
-        return Response(f"fetch error: {e}", status=502)
+        detail = [f"目标网址：{target}"]
+        if render_error:
+            detail.append(f"浏览器渲染失败：{render_error}")
+        detail.append(f"抓取失败：{str(e)[:400]}")
+        # 返回友好错误页（HTML），而不是裸异常文本，避免 WebView 直接显示报错
+        return _send(friendly_error_page("无法加载这个网页", detail),
+                     "text/html; charset=utf-8", 502)
 
 
 # ---------------------------------------------------------------- 路由: 任务提交

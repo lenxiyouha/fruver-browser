@@ -26,6 +26,25 @@ ufw status 2>/dev/null | head -5 || true
 iptables -L -n 2>/dev/null | grep -E "8899|DROP|REJECT" | head -10 || true
 firewall-cmd --list-ports 2>/dev/null || true
 echo
+
+echo "===== 7. 网页抓取 / DNS 劫持专项（当前问题的核心）====="
+echo "-- 7.1 bing.com 的 DNS 解析（应解析到微软 IP，出现陌生 IP 即被污染）--"
+getent hosts bing.com 2>/dev/null | head -3 || nslookup bing.com 2>/dev/null | head -8
+echo
+echo "-- 7.2 用系统 DNS 解析 bing.com 与 公共DNS 对比 --"
+nslookup bing.com 8.8.8.8 2>/dev/null | grep -A4 "Name:" | head -6 || echo "nslookup 不可用"
+echo
+echo "-- 7.3 bing.com 重定向链（重点看 Location 是否跳到 waqy.qyoudp 之类畸形域名）--"
+curl -sSIL -m 20 https://bing.com 2>&1 | grep -iE "^HTTP|^location" | head -20
+echo
+echo "-- 7.4 直接抓首页看返回是否正常 --"
+curl -sS -m 20 -o /dev/null -w "bing.com   -> HTTP %{http_code}, 最终地址 %{url_effective}\n" https://bing.com 2>&1
+curl -sS -m 20 -o /dev/null -w "example.com-> HTTP %{http_code}, 最终地址 %{url_effective}\n" https://example.com 2>&1
+echo
+echo "-- 7.5 服务端渲染依赖 --"
+curl -s -m 5 http://127.0.0.1:8899/health 2>/dev/null | python3 -m json.tool 2>/dev/null | grep -E "version|playwright|render" || echo "读取 /health 失败（服务可能未更新到 v2）"
+echo
+
 echo "===== 诊断结束 ====="
 echo "对照结果："
 echo "  • 第3步无人监听 → 服务没起来，先启动：sudo systemctl restart fruver"

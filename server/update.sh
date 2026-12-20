@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# fruver server 一键升级脚本（v2：Playwright 真实浏览器渲染 + 图片内联）
+# fruver server 一键升级脚本（v2.0.0+2：Playwright 真实浏览器渲染 + 图片内联）
 # 解决：网页版本旧、UI 乱、图片打不开、网页打不开
-# 用法：在服务器上 sudo bash update.sh
+# 用法：在服务器上 sudo bash fruver-update.sh
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,7 +11,7 @@ PY="$VENV/bin/python3"
 PIP="$VENV/bin/pip"
 
 echo "================================================"
-echo " fruver server 升级到 v2（真实浏览器渲染）"
+echo " fruver server 升级到 v2.0.0+2（真实浏览器渲染）"
 echo " 目录: $DIR"
 echo "================================================"
 
@@ -87,7 +87,7 @@ echo "重启 fruver 服务..."
 systemctl restart fruver 2>/dev/null || echo "（非 systemd 部署，请手动重启 server.py）"
 sleep 4
 
-# 7. 自检
+# 8. 自检
 echo "自检 /health ..."
 curl -s -m 6 -w "\n[HTTP %{http_code}]\n" http://127.0.0.1:8899/health || echo "健康检查失败，查看：journalctl -u fruver -e"
 
