@@ -6,7 +6,7 @@
 - **下载 / 视频**：把链接交给服务器高速下载；视频按离线 H.265 高质量转码，压小后慢慢下到手机，本地播放器零卡顿播放。
 - **自动删除**：服务器在任务完成后按设定时间自动清理文件。
 - **图标**：Flutter 官方 logo。
-- **名称**：Fruver Browser（Bundle ID：`com.fruver.fruver_browser`）。
+- **名称**：Fruver Browser（Bundle ID：`com.fruver.fruverBrowser`）。
 
 ## 项目结构
 
