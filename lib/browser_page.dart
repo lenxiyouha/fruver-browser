@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -217,6 +219,28 @@ class _BrowserPageState extends State<BrowserPage> {
     _setLoading(false);
   }
 
+  /// 读取 WebView 当前真实网址（用户在页面里点链接跳转后，切到 VNC 模式时同步过去）
+  Future<String> _syncWebViewUrl() async {
+    try {
+      final cur = await _controller.currentUrl();
+      if (cur == null || cur.isEmpty) return _currentUrl;
+      if (cur.startsWith(widget.config.baseUrl) && cur.contains('/proxy?')) {
+        final u = Uri.parse(cur).queryParameters['u'];
+        if (u != null && u.isNotEmpty) {
+          final dec = utf8.decode(base64Url.decode(base64Url.normalize(u)));
+          if (dec.startsWith('http')) {
+            _currentUrl = dec;
+            _addr.text = dec;
+          }
+        }
+      } else if (cur.startsWith('http')) {
+        _currentUrl = cur;
+        _addr.text = cur;
+      }
+    } catch (_) {}
+    return _currentUrl;
+  }
+
   /// 读取远程浏览器当前网址（切回服务器渲染模式 / 下载时同步用）
   Future<String> _syncRemoteUrl() async {
     try {
@@ -282,9 +306,12 @@ class _BrowserPageState extends State<BrowserPage> {
     final prev = widget.config.netMode;
     FocusScope.of(context).unfocus();
     if (mode == NetMode.vnc) {
+      // 先把手机 WebView 里当前正在看的网页同步给远程浏览器
+      final cur = await _syncWebViewUrl();
+      if (!mounted) return;
       setState(() => widget.config.netMode = mode);
       widget.config.save();
-      await _loadVncPage(_currentUrl);
+      await _loadVncPage(cur);
       return;
     }
     setState(() {
