@@ -166,6 +166,9 @@ class RfbClient {
   void _onData(dynamic data) {
     _buf.addAll(data as List<int>);
     _pumpReads();
+    // 握手阶段（ServerInit 的桌面名等）只交给 _readN 顺序读取；
+    // 若此刻提前进入更新解析，会把多到达的桌面名字节当成消息类型吞掉，导致永久等待。
+    if (_decoder == null) return;
     while (!_closed) {
       if (_buf.isEmpty) return;
       final type = _buf[0];

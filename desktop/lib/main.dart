@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'config.dart';
 import 'api.dart';
 import 'version.dart';
-import 'vnc/vnc_view.dart';
+import 'novnc_view.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -75,7 +75,7 @@ class _FruverDesktopAppState extends State<FruverDesktopApp> {
   }
 }
 
-/// 安卓桌面主页面：负责启动 VM、拿到 wsUrl，展示 VncView。
+/// 安卓桌面主页面：负责启动 VM、确认桌面就绪，然后内嵌 noVNC 页面。
 class DesktopPage extends StatefulWidget {
   final AppConfig config;
   final ApiService api;
@@ -86,7 +86,7 @@ class DesktopPage extends StatefulWidget {
 }
 
 class _DesktopPageState extends State<DesktopPage> {
-  String? _wsUrl;
+  bool _ready = false;
   String _status = '';
   bool _loading = false;
 
@@ -108,12 +108,15 @@ class _DesktopPageState extends State<DesktopPage> {
 
   Future<void> _start() async {
     if (!widget.config.configured) {
-      setState(() => _status = '请先在「设置」里填写服务器 IP');
+      setState(() {
+        _ready = false;
+        _status = '请先在「设置」里填写服务器 IP';
+      });
       return;
     }
     setState(() {
       _loading = true;
-      _wsUrl = null;
+      _ready = false;
       _status = '正在启动安卓虚拟机…（首次约需 30 秒）';
     });
     try {
@@ -121,10 +124,10 @@ class _DesktopPageState extends State<DesktopPage> {
       final st = await widget.api.androidStatus();
       if (st['ok'] != true) throw Exception(st['error'] ?? '状态读取失败');
       final ws = (st['wsUrl'] ?? '') as String;
-      if (ws.isEmpty) throw Exception('服务器未返回 VNC 地址');
+      if (ws.isEmpty) throw Exception('安卓桌面尚未就绪，请稍后重试');
       if (!mounted) return;
       setState(() {
-        _wsUrl = ws;
+        _ready = true;
         _status = '';
         _loading = false;
       });
@@ -139,10 +142,11 @@ class _DesktopPageState extends State<DesktopPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (_wsUrl != null) {
-      return VncView(
-        wsUrl: _wsUrl!,
-        onDisconnect: () => setState(() => _wsUrl = null),
+    if (_ready) {
+      return NovncView(
+        serverHost: widget.config.serverHost,
+        serverPort: widget.config.serverPort,
+        token: widget.config.token,
       );
     }
     return Center(
