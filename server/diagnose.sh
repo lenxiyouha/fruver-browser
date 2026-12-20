@@ -42,7 +42,21 @@ curl -sS -m 20 -o /dev/null -w "bing.com   -> HTTP %{http_code}, 最终地址 %{
 curl -sS -m 20 -o /dev/null -w "example.com-> HTTP %{http_code}, 最终地址 %{url_effective}\n" https://example.com 2>&1
 echo
 echo "-- 7.5 服务端渲染依赖 --"
-curl -s -m 5 http://127.0.0.1:8899/health 2>/dev/null | python3 -m json.tool 2>/dev/null | grep -E "version|playwright|render" || echo "读取 /health 失败（服务可能未更新到 v2）"
+curl -s -m 5 http://127.0.0.1:8899/health 2>/dev/null | python3 -m json.tool 2>/dev/null | grep -E "version|playwright|render|vnc" || echo "读取 /health 失败（服务可能未更新到 v2）"
+echo
+
+echo "===== 8. VNC 模式检查（v2.1.0+）====="
+systemctl is-active --quiet fruver-vnc && echo "✅ fruver-vnc 运行中" || { echo "❌ fruver-vnc 未运行"; systemctl status fruver-vnc --no-pager 2>/dev/null | head -8; }
+if command -v ss >/dev/null 2>&1; then
+  for p in 9222 5900 6080 8898; do
+    ss -tlnp | grep -q ":$p\b" && echo "✅ 本机端口 $p 已监听" || echo "❌ 本机端口 $p 未监听"
+  done
+fi
+curl -s -o /dev/null -m 5 -w "noVNC 页面: HTTP %{http_code}\n" http://127.0.0.1:8899/novnc/vnc.html
+TOKEN=$(grep -E '^Environment=FRUVER_TOKEN=' /etc/systemd/system/fruver.service 2>/dev/null | head -1 | cut -d= -f3- || true)
+curl -s -m 6 "http://127.0.0.1:8899/api/vnc/status?token=${TOKEN}" 2>/dev/null | head -c 300; echo
+echo
+echo "（VNC 起不来时看日志：journalctl -u fruver-vnc -n 30 --no-pager）"
 echo
 
 echo "===== 诊断结束 ====="
