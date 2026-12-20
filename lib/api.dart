@@ -1,0 +1,86 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'config.dart';
+import 'models.dart';
+
+/// 与 fruver server 通信的客户端
+class ApiService {
+  final AppConfig config;
+
+  ApiService(this.config);
+
+  Map<String, String> get _headers =>
+      config.token.isEmpty ? {} : {'X-Token': config.token};
+
+  Uri _uri(String path, [Map<String, String>? query]) {
+    final base = config.baseUrl;
+    final q = <String, String>{...?query};
+    if (config.token.isNotEmpty) q['token'] = config.token;
+    return Uri.parse('$base$path').replace(queryParameters: q.isEmpty ? null : q);
+  }
+
+  /// 测试连接
+  Future<Map<String, dynamic>> health() async {
+    final r = await http.get(_uri('/health'), headers: _headers).timeout(
+          const Duration(seconds: 8),
+        );
+    if (r.statusCode != 200) {
+      throw Exception('HTTP ${r.statusCode}');
+    }
+    return json.decode(r.body) as Map<String, dynamic>;
+  }
+
+  /// 服务器网络网页地址：交给服务器抓取、压缩后回传
+  String proxyUrl(String target) {
+    final q = <String, String>{'url': target};
+    if (config.token.isNotEmpty) q['token'] = config.token;
+    return Uri.parse('${config.baseUrl}/proxy')
+        .replace(queryParameters: q)
+        .toString();
+  }
+
+  /// 提交任务
+  Future<Task> submitTask(String url, String kind,
+      {Map<String, dynamic>? options}) async {
+    final body = json.encode({
+      'url': url,
+      'kind': kind,
+      'options': options ?? {},
+    });
+    final r = await http
+        .post(_uri('/api/task'), headers: {
+          'Content-Type': 'application/json',
+          ..._headers,
+        }, body: body)
+        .timeout(const Duration(seconds: 15));
+    final j = json.decode(r.body) as Map<String, dynamic>;
+    if (r.statusCode != 200 || j['ok'] != true) {
+      throw Exception(j['error'] ?? '提交失败');
+    }
+    return Task.fromJson(j['task'] as Map<String, dynamic>);
+  }
+
+  Future<Task> getTask(String id) async {
+    final r = await http.get(_uri('/api/task/$id'), headers: _headers);
+    final j = json.decode(r.body) as Map<String, dynamic>;
+    if (r.statusCode != 200 || j['ok'] != true) {
+      throw Exception(j['error'] ?? '查询失败');
+    }
+    return Task.fromJson(j['task'] as Map<String, dynamic>);
+  }
+
+  Future<List<Task>> listTasks() async {
+    final r = await http.get(_uri('/api/tasks'), headers: _headers);
+    final j = json.decode(r.body) as Map<String, dynamic>;
+    final list = (j['tasks'] ?? []) as List<dynamic>;
+    return list.map((e) => Task.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<void> deleteTask(String id) async {
+    final r = await http.delete(_uri('/api/task/$id'), headers: _headers);
+    if (r.statusCode != 200) throw Exception('删除失败');
+  }
+
+  /// 文件下载直链（浏览器/WebView 可直接打开）
+  String fileUrl(String id) => _uri('/api/task/$id/file').toString();
+}

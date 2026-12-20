@@ -1,0 +1,64 @@
+name: Build fruver Browser IPA
+
+# 在 GitHub 的 macOS 运行器上编译 iOS IPA
+# 触发方式：推送 tag（如 v1.0）、手动触发、或推送到 main
+on:
+  push:
+    tags:
+      - 'v*'
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.24.5'
+          cache: true
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Analyze (non-blocking)
+        continue-on-error: true
+        run: flutter analyze
+
+      # 无签名编译：产出 build/ios/iphoneos/Runner.app
+      - name: Build iOS (no codesign)
+        run: flutter build ios --release --no-codesign
+
+      # 手动打包成 IPA（未签名，可用 AltStore / 企业签名 / 个人签名重签后安装）
+      - name: Pack IPA
+        run: |
+          set -e
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -r -q fruver-browser.ipa Payload
+          ls -lh fruver-browser.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fruver-browser-ipa
+          path: fruver-browser.ipa
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach IPA to GitHub Release (only on tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: fruver-browser.ipa
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
