@@ -55,7 +55,7 @@ class RfbClient {
     // 安全类型
     final nTypes = (await _readN(1))[0];
     if (nTypes == 0) {
-      final len = _be32(await _readN(4));
+      final len = _be32(await _readN(4), 0);
       final reason = utf8.decode(await _readN(len));
       throw Exception('VNC 拒绝连接：$reason');
     }
@@ -68,7 +68,7 @@ class RfbClient {
       throw Exception('不支持的 VNC 安全类型：$types');
     }
     _sendBytes([1]);
-    if (_be32(await _readN(4)) != 0) throw Exception('VNC 认证失败');
+    if (_be32(await _readN(4), 0) != 0) throw Exception('VNC 认证失败');
 
     // ClientInit（共享桌面）
     _sendBytes([1]);
