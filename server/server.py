@@ -269,14 +269,20 @@ def _data_uri(url, referer, timeout=8):
         return None
 
 
-def render_with_browser(target):
+def render_with_browser(target, token="", base_url=""):
     """
-    用真实浏览器渲染目标网页，返回一个自包含 HTML：
-      - 远程图片内联为 data URI
-      - CSS 内联（其中的 url() 图片也内联）
-      - 移除 script / CSP / form action，避免手机端二次请求源站
+    用真实浏览器渲染目标网页，返回精简 HTML：
+      - 图片/CSS/字体等资源改为「服务器代理链接」，按需加载（不再 base64 内联，
+        避免页面膨胀到十几 MB 拖垮慢网手机）
+      - 移除 script / CSP / on* 事件，杜绝手机端脚本二次请求源站
     返回 (html_bytes, final_url)。任何异常向上抛，由调用方回退。
     """
+    base_url = (base_url or request.host_url).rstrip("/")
+    suffix_token = ("&token=" + quote(token, safe="")) if token else ""
+
+    def proxied(u):
+        """把资源 URL 改写成走服务器代理的绝对地址。"""
+        return base_url + "/proxy?url=" + quote(u, safe="") + suffix_token + "&raw=1"
     # 每次渲染用独立的 Playwright 生命周期（自建自销）。
     # 全局单例 browser 在 Flask 多线程下连接会失活，导致
     # "Playwright connection closed" 并回退到带脚本的静态页。
@@ -295,22 +301,17 @@ def render_with_browser(target):
             )
             try:
                 page = ctx.new_page()
-                page.goto(target, wait_until="domcontentloaded",
-                          timeout=FETCH_TIMEOUT * 1000)
-                # 给 JS 一点时间渲染
+                # 阻断大体积媒体资源，避免渲染阶段卡在图片/视频下载上
+                page.route("**/*", lambda route: route.abort()
+                           if route.request.resource_type in ("image", "media", "font")
+                           else route.continue_())
+                page.goto(target, wait_until="domcontentloaded", timeout=25000)
+                # 给 JS 一点时间渲染，但绝不 long wait
                 try:
-                    page.wait_for_load_state("networkidle", timeout=RENDER_WAIT_MS)
+                    page.wait_for_load_state("load", timeout=RENDER_WAIT_MS)
                 except Exception:
                     pass
                 page.wait_for_timeout(RENDER_WAIT_MS)
-                # 滚动触发懒加载图片（1 次即可，减少等待）
-                try:
-                    page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-                    page.wait_for_timeout(250)
-                    page.evaluate("window.scrollTo(0, 0)")
-                    page.wait_for_timeout(150)
-                except Exception:
-                    pass
                 html = page.content()
                 final_url = page.url
             finally:
@@ -322,87 +323,50 @@ def render_with_browser(target):
 
     soup = BeautifulSoup(html, "html.parser")
 
-    # 收集所有远程图片（img src + srcset + source srcset）
-    img_jobs = []
-    for node in soup.find_all("img"):
-        v = node.get("src")
-        if v and not v.startswith(("data:", "blob:", "#", "javascript:")):
-            img_jobs.append((node, "src", urljoin(final_url, v)))
-    for node in soup.find_all(["source", "img"]):
+    # 关键改动：不再把图片 base64 内联（会让页面膨胀到十几 MB）。
+    # 改为把资源 URL 重写成服务器代理链接，手机按需加载、全部走服务器快网。
+    def rewrite_url(v, base):
+        if not v or v.startswith(("data:", "blob:", "#", "javascript:", "mailto:")):
+            return v
+        return proxied(urljoin(base, v))
+
+    # 图片 src / srcset / data-src / data-original
+    for node in soup.find_all(["img", "source"]):
+        for attr in ("src", "data-src", "data-original"):
+            v = node.get(attr)
+            if v:
+                node[attr] = rewrite_url(v, final_url)
         ss = node.get("srcset")
         if ss:
-            # 只保留最大那一档，转成单张 src
-            cands = []
-            for c in ss.split(","):
-                c = c.strip()
-                if not c:
+            parts = []
+            for cand in ss.split(","):
+                cand = cand.strip()
+                if not cand:
                     continue
-                parts = c.split()
-                u = parts[0]
-                w = 0
-                if len(parts) > 1 and parts[1].endswith("w"):
-                    try:
-                        w = int(parts[1][:-1])
-                    except Exception:
-                        pass
-                cands.append((w, u))
-            if cands:
-                _, best = max(cands, key=lambda x: x[0])
-                node.attrs.pop("srcset", None)
-                if not node.get("src"):
-                    img_jobs.append((node, "src", urljoin(final_url, best)))
+                bits = cand.split(None, 1)
+                if bits[0].startswith(("data:", "blob:")):
+                    continue
+                parts.append(proxied(urljoin(final_url, bits[0])) +
+                             ((" " + bits[1]) if len(bits) > 1 else ""))
+            if parts:
+                node["srcset"] = ", ".join(parts)
 
-    # 并发下载内联图片
-    def _work(job):
-        node, attr, full = job
-        return (node, attr, _data_uri(full, final_url))
-
-    if img_jobs:
-        with ThreadPoolExecutor(max_workers=16) as ex:
-            for node, attr, d in ex.map(_work, img_jobs):
-                if d:
-                    try:
-                        node[attr] = d
-                    except Exception:
-                        pass
-
-    # CSS 背景图：从 style 属性里抽 url() 并内联
+    # style 属性里的 url()
     for node in soup.find_all(style=True):
         style = node.get("style", "")
         def _style_repl(m):
             u = m.group(2)
             if u.startswith(("data:", "blob:", "#")):
                 return m.group(0)
-            d = _data_uri(urljoin(final_url, u), final_url)
-            return f'url("{d}")' if d else m.group(0)
+            return f'url("{proxied(urljoin(final_url, u))}")'
         node["style"] = re.sub(r"url\((['\"]?)([^)]+?)\1\)", _style_repl, style)
 
-    # 内联外部 CSS（<link rel=stylesheet>），并把 CSS 内 url() 也内联
-    def _inline_css(css_text, css_url):
-        def repl(m):
-            u = m.group(2)
-            if u.startswith(("data:", "blob:", "#")):
-                return m.group(0)
-            d = _data_uri(urljoin(css_url, u), css_url)
-            return f'url("{d}")' if d else m.group(0)
-        return re.sub(r"url\((['\"]?)([^)]+?)\1\)", repl, css_text)
-
+    # 外部 CSS / 字体 / 图标资源：href 改写成代理链接（CSS 内部的 url() 由
+    # raw 静态代理在返回时按 CSS 基址再重写，见 _static_rewrite）
     for link in list(soup.find_all("link")):
-        rel = " ".join(link.get("rel") or [])
-        if "stylesheet" in rel and link.get("href"):
-            css_url = urljoin(final_url, link["href"])
-            try:
-                r = requests.get(css_url, headers={"User-Agent": DESKTOP_UA, "Referer": final_url},
-                                 timeout=12, verify=False)
-                if len(r.content) <= 3 * 1024 * 1024:
-                    css = _inline_css(r.text, css_url)
-                    st = soup.new_tag("style")
-                    st.string = css
-                    link.replace_with(st)
-                else:
-                    link.decompose()
-            except Exception:
-                link.decompose()
+        href = link.get("href")
+        if href and not href.startswith(("data:", "#")):
+            link["href"] = rewrite_url(href, final_url)
 
     # 移除 script / noscript / iframe / 内联 SVG 脚本，杜绝手机端二次请求源站
     for tag in soup.find_all(["script", "noscript", "iframe", "object", "embed", "svg"]):
@@ -418,16 +382,23 @@ def render_with_browser(target):
     for meta in soup.find_all("meta"):
         if "content-security-policy" in str(meta.get("http-equiv", "")).lower():
             meta.decompose()
+    # 页面内的 a 链接也改走服务器代理，点击后依然由服务器渲染，不回退手机直连
     for a in soup.find_all("a", href=True):
         href = a["href"]
         if href.startswith("#") or href.startswith("javascript:"):
             a["href"] = "#"
+            continue
+        full = urljoin(final_url, href)
+        if urlparse(full).scheme in ("http", "https"):
+            a["href"] = base_url + "/proxy?url=" + quote(full, safe="") + suffix_token
 
-    # 注入 base 标签：让页面内剩余相对链接指向原站（点击由 WebView 处理）
-    if not soup.find("base"):
-        base = soup.new_tag("base", href=final_url)
-        if soup.head:
-            soup.head.insert(0, base)
+    # 移除原有 base，注入指向服务器代理前缀的 base，
+    # 让残留的相对 URL 也落到服务器而不是原站
+    for b in soup.find_all("base"):
+        b.decompose()
+    base = soup.new_tag("base", href=base_url + "/")
+    if soup.head:
+        soup.head.insert(0, base)
 
     out = str(soup).encode("utf-8")
     if len(out) > RENDER_MAX_BYTES:
@@ -545,21 +516,40 @@ def proxy():
         return Response("bad scheme", status=400)
     current_token = request.args.get("token") or request.headers.get("X-Token", "")
 
-    # 优先：真实浏览器渲染 + 资源内联（图片/CSS 内联，UI 完整，版本新）
+    # raw=1 表示这是渲染页里的子资源请求（图片/CSS/字体），直接静态回传，
+    # 绝不再走浏览器渲染，否则每张图片都会启动一次 Chromium。
+    is_raw = request.args.get("raw") == "1"
+
+    # 优先：真实浏览器渲染（仅 HTML 页面）
     render_error = ""
-    if RENDER_ENABLED and p.scheme in ("http", "https"):
+    if RENDER_ENABLED and not is_raw and p.scheme in ("http", "https"):
         try:
             with _render_lock:
-                body, _ = render_with_browser(target)
+                body, _ = render_with_browser(target, current_token, request.host_url)
             return _send(body, "text/html; charset=utf-8", 200)
         except Exception as e:
             render_error = str(e)[:300]
             app.logger.warning(f"render failed ({e}), fallback to static rewrite")
 
-    # 回退：静态重写
+    # 回退 / 子资源：静态重写
     try:
         body, content_type, status = _static_rewrite(target, current_token)
-        # 非 HTML 资源（图片/JS/CSS 等）直接回传
+        # CSS 内部相对 url() 按 CSS 自身地址重写成代理链接，避免手机直连原站
+        if "text/css" in content_type and is_raw:
+            try:
+                css_base = resp_url = target
+                token_suffix = ("&token=" + quote(current_token, safe="")) if current_token else ""
+                def css_repl(m):
+                    u = m.group(2)
+                    if u.startswith(("data:", "blob:", "#")):
+                        return m.group(0)
+                    full = urljoin(css_base, u)
+                    purl = request.host_url.rstrip("/") + "/proxy?url=" + quote(full, safe="") + token_suffix + "&raw=1"
+                    return f'url("{purl}")'
+                body = re.sub(r"url\((['\"]?)([^)]+?)\1\)", css_repl,
+                              body.decode("utf-8", "ignore")).encode("utf-8")
+            except Exception:
+                pass
         return _send(body, content_type, status)
     except Exception as e:
         detail = [f"目标网址：{target}"]
