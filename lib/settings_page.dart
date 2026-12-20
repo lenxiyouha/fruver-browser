@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'config.dart';
 import 'api.dart';
+import 'version.dart';
 
 class SettingsPage extends StatefulWidget {
   final AppConfig config;
@@ -156,13 +157,30 @@ class _SettingsPageState extends State<SettingsPage> {
               child: Text(
                 '说明：\n'
                 '• 本机网络：网页直接用手机流量加载。\n'
-                '• 服务器网络：网页由服务器抓取并压缩后回传，更省流量。\n'
+                '• 服务器网络：网页由服务器真实浏览器渲染，图片/CSS 内联后回传，更省流量。\n'
                 '• 视频/文件：交给服务器高速下载并转码，完成后慢慢下到手机本地播放。\n'
                 '• 服务器会在任务完成后按设定时间自动删除文件。',
                 style: TextStyle(fontSize: 12, height: 1.5),
               ),
             ),
           ),
+          const SizedBox(height: 24),
+          Center(
+            child: Column(
+              children: [
+                const Text(
+                  'fruver browser',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '版本 $appVersionLabel',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
         ],
       ),
     );
