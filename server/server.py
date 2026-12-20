@@ -214,13 +214,36 @@ def proxy():
     if "text/html" in content_type:
         try:
             soup = BeautifulSoup(body, "html.parser")
+            # 当前请求的 token 必须透传给重写后的每个资源链接,
+            # 否则子资源(img/script/css...)请求会因缺少 token 被 401 拦截。
+            current_token = request.args.get("token") or request.headers.get("X-Token", "")
+            suffix = ("&token=" + quote(current_token, safe="")) if current_token else ""
+
+            def proxied(u):
+                return "/proxy?url=" + quote(u, safe="") + suffix
+
             for tag, attr in (("a", "href"), ("img", "src"), ("script", "src"),
                               ("link", "href"), ("form", "action"), ("iframe", "src")):
                 for el in soup.find_all(tag):
                     val = el.get(attr)
                     if val and not val.startswith(("#", "javascript:", "data:", "mailto:")):
                         absolute = urljoin(resp.url, val)
-                        el[attr] = "/proxy?url=" + quote(absolute, safe="")
+                        el[attr] = proxied(absolute)
+            # srcset 里的多档图片同样要重写, 否则浏览器会绕过代理直连源站
+            for el in soup.find_all(srcset=True):
+                parts = []
+                for cand in el["srcset"].split(","):
+                    cand = cand.strip()
+                    if not cand:
+                        continue
+                    bits = cand.split(None, 1)
+                    u = bits[0]
+                    if u.startswith("data:"):
+                        continue
+                    absolute = urljoin(resp.url, u)
+                    desc = (" " + bits[1]) if len(bits) > 1 else ""
+                    parts.append(proxied(absolute) + desc)
+                el["srcset"] = ", ".join(parts)
             body = str(soup).encode("utf-8")
         except Exception:
             pass
