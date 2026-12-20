@@ -1,6 +1,6 @@
 # fruver server
 
-fruver browser 的服务器端中转服务（v2.1.2+5）。手机通过 App 输入服务器 IP 连接。
+fruver browser 的服务器端中转服务（v2.2.0+5）。手机通过 App 输入服务器 IP 连接。
 
 - **服务器网络**：真实浏览器渲染 + 资源按需代理 + gzip，默认按**移动端布局**（手机 UA + 390 宽视口）抓取，省流量。
 - **VNC 模式**：在服务器上运行一个有界面的 Chromium（移动端竖屏 500x760），画面通过 noVNC 实时回传到 App，可直接操作服务器浏览器；切回「服务器网络」时自动同步远程浏览器当前网页。
@@ -89,3 +89,19 @@ cat <server目录>/fruver_data/vnc_logs/chromium.log
 ```
 
 > 安全提示：公网部署务必设置 `FRUVER_TOKEN`，避免代理与 VNC 被他人使用。
+
+
+## 安卓桌面（KVM Android-x86）
+
+- 服务端用 KVM 跑 Android-x86 9.0（`-m 6144M`，6GB 运存，配 4GB swap 防 OOM），data 落在 `fruver_data`/独立 qcow2 持久化；桌面完整、可装 APK。
+- 画面经 QEMU VNC(127.0.0.1:5901) → websockify(6081) → nginx `/android-ws`（token 鉴权）→ App 内置原生 RFB 客户端直连，**不走 noVNC 网页**。
+- 首次进入需等 Android 开机与初始化向导（约 1-2 分钟）。已内置 SuperSU/root，`su` 可获取 `uid=0`。
+- 相关接口：`/api/android/status`、`/api/android/start`（会等待 VNC 就绪，最长 75 秒）。
+- 服务：`fruver-android`（systemd），`fruver-update.sh` 会自动安装 qemu/adb 并加入该服务。
+
+
+## 独立「安卓桌面」App（fruver desktop）
+
+- 仓库 `desktop/` 子目录为独立 Flutter 工程：只保留远程安卓桌面（原生 RFB 客户端直连），不再内嵌于浏览器 App。
+- 速度优化：优先 Hextile 编码（实测整屏 ~100KB，较 Raw 3MB 压缩约 30 倍），修复 ServerInit 名称长度重复读取导致的「卡在连接」。
+- 编译：推送 `desktop-v*` tag 或手动触发 `Build fruver Desktop IPA` 工作流，产物为未签名 `fruver-desktop.ipa`。

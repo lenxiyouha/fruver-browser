@@ -263,6 +263,28 @@ StandardError=journal
 WantedBy=multi-user.target
 EOF
 
+# ---------- 安卓 VM：6GB 内存 + swap（小内存机器避免 OOM）
+if command -v qemu-system-x86_64 >/dev/null 2>&1; then
+  echo ">>> 配置安卓 VM 内存 6GB + swap ..."
+  # 4G swap（若磁盘允许），保证 6G VM 有足够虚拟内存
+  if [ ! -f /swapfile ] && command -v fallocate >/dev/null 2>&1; then
+    fallocate -l 4G /swapfile 2>/dev/null && chmod 600 /swapfile && mkswap /swapfile >/dev/null 2>&1 && swapon /swapfile 2>/dev/null || true
+    grep -q "/swapfile" /etc/fstab 2>/dev/null || echo "/swapfile none swap sw 0 0" >> /etc/fstab
+  fi
+  # 降低 swappiness，让 VM 尽量留在物理内存
+  sysctl -w vm.swappiness=10 >/dev/null 2>&1 || true
+  grep -q "vm.swappiness" /etc/sysctl.conf 2>/dev/null || echo "vm.swappiness=10" >> /etc/sysctl.conf
+  # systemd 覆盖，确保 6G 生效（与 android_daemon.py 默认值一致）
+  if [ -f /etc/systemd/system/fruver-android.service ]; then
+    mkdir -p /etc/systemd/system/fruver-android.service.d
+    cat > /etc/systemd/system/fruver-android.service.d/override.conf <<'EOF'
+[Service]
+Environment=FRUVER_ANDROID_MEM=6144M
+EOF
+    systemctl daemon-reload
+  fi
+fi
+
 # ---------- 重启
 systemctl stop fruver 2>/dev/null || true
 systemctl daemon-reload

@@ -18,7 +18,7 @@ ISO = ROOT / "android-x86_64-9.0-r2.iso"
 DATA_IMG = ROOT / "data.qcow2"
 VNC_PORT = int(os.environ.get("FRUVER_ANDROID_VNC", "5901"))
 QMP_SOCK = ROOT / "qmp.sock"
-MEM = os.environ.get("FRUVER_ANDROID_MEM", "4096M")
+MEM = os.environ.get("FRUVER_ANDROID_MEM", "6144M")
 SMP = os.environ.get("FRUVER_ANDROID_SMP", "2")
 RES = os.environ.get("FRUVER_ANDROID_RES", "1280x720")
 
