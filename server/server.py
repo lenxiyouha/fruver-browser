@@ -277,34 +277,49 @@ def render_with_browser(target):
       - 移除 script / CSP / form action，避免手机端二次请求源站
     返回 (html_bytes, final_url)。任何异常向上抛，由调用方回退。
     """
-    browser = _get_browser()
-    ctx = browser.new_context(
-        user_agent=DESKTOP_UA,
-        viewport={"width": 1280, "height": 900},
-        locale="zh-CN",
-    )
+    # 每次渲染用独立的 Playwright 生命周期（自建自销）。
+    # 全局单例 browser 在 Flask 多线程下连接会失活，导致
+    # "Playwright connection closed" 并回退到带脚本的静态页。
+    pw = sync_playwright().start()
     try:
-        page = ctx.new_page()
-        page.goto(target, wait_until="domcontentloaded", timeout=FETCH_TIMEOUT * 1000)
-        # 给 JS 一点时间渲染
+        browser = pw.chromium.launch(
+            headless=True,
+            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
+                  "--disable-blink-features=AutomationControlled"],
+        )
         try:
-            page.wait_for_load_state("networkidle", timeout=RENDER_WAIT_MS)
-        except Exception:
-            pass
-        page.wait_for_timeout(RENDER_WAIT_MS)
-        # 滚动触发懒加载图片
-        try:
-            for _ in range(3):
-                page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-                page.wait_for_timeout(400)
-            page.evaluate("window.scrollTo(0, 0)")
-            page.wait_for_timeout(300)
-        except Exception:
-            pass
-        html = page.content()
-        final_url = page.url
+            ctx = browser.new_context(
+                user_agent=DESKTOP_UA,
+                viewport={"width": 1280, "height": 900},
+                locale="zh-CN",
+            )
+            try:
+                page = ctx.new_page()
+                page.goto(target, wait_until="domcontentloaded",
+                          timeout=FETCH_TIMEOUT * 1000)
+                # 给 JS 一点时间渲染
+                try:
+                    page.wait_for_load_state("networkidle", timeout=RENDER_WAIT_MS)
+                except Exception:
+                    pass
+                page.wait_for_timeout(RENDER_WAIT_MS)
+                # 滚动触发懒加载图片
+                try:
+                    for _ in range(3):
+                        page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+                        page.wait_for_timeout(400)
+                    page.evaluate("window.scrollTo(0, 0)")
+                    page.wait_for_timeout(300)
+                except Exception:
+                    pass
+                html = page.content()
+                final_url = page.url
+            finally:
+                ctx.close()
+        finally:
+            browser.close()
     finally:
-        ctx.close()
+        pw.stop()
 
     soup = BeautifulSoup(html, "html.parser")
 
