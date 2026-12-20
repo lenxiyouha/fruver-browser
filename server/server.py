@@ -52,7 +52,7 @@ except Exception:
     sync_playwright = None
 
 # ---------------------------------------------------------------- 配置
-SERVER_VERSION = "2.0.0+2"
+SERVER_VERSION = "2.0.1+3"
 HOST = os.environ.get("FRUVER_HOST", "0.0.0.0")
 PORT = int(os.environ.get("FRUVER_PORT", "8899"))
 DATA_DIR = Path(os.environ.get("FRUVER_DATA", "./fruver_data"))
@@ -87,6 +87,43 @@ DESKTOP_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 _pw = None
 _browser = None
 _render_lock = threading.Lock()
+
+# 渲染结果短时缓存：慢网下用户常会刷新/重进同一页面，命中缓存可秒回，
+# 避免每次都要等 3 秒以上的浏览器渲染。只缓存成功渲染的 HTML。
+RENDER_CACHE_TTL = int(os.environ.get("FRUVER_RENDER_CACHE", "90"))  # 秒；0 关闭
+RENDER_CACHE_MAX = 24
+_render_cache = {}          # (host_url, target) -> (expire_ts, body_bytes)
+_render_cache_lock = threading.Lock()
+
+
+def _cache_get(host_url, target):
+    if RENDER_CACHE_TTL <= 0:
+        return None
+    key = (host_url, target)
+    now = time.time()
+    with _render_cache_lock:
+        hit = _render_cache.get(key)
+        if hit and hit[0] > now:
+            return hit[1]
+        if hit:
+            _render_cache.pop(key, None)
+    return None
+
+
+def _cache_put(host_url, target, body):
+    if RENDER_CACHE_TTL <= 0 or not body or len(body) > 2 * 1024 * 1024:
+        return
+    key = (host_url, target)
+    now = time.time()
+    with _render_cache_lock:
+        _render_cache[key] = (now + RENDER_CACHE_TTL, body)
+        if len(_render_cache) > RENDER_CACHE_MAX:
+            # 简单清理：先删过期，不够再删最旧过期的
+            for k in [k for k, v in _render_cache.items() if v[0] <= now]:
+                _render_cache.pop(k, None)
+            while len(_render_cache) > RENDER_CACHE_MAX:
+                oldest = min(_render_cache, key=lambda k: _render_cache[k][0])
+                _render_cache.pop(oldest, None)
 
 FILES_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -380,6 +417,11 @@ def render_with_browser(target, token="", base_url=""):
     # 外部 CSS / 字体 / 图标资源：href 改写成代理链接（CSS 内部的 url() 由
     # raw 静态代理在返回时按 CSS 基址再重写，见 _static_rewrite）
     for link in list(soup.find_all("link")):
+        rel = " ".join(link.get("rel") or []).lower()
+        # script 已全部移除，preload script 只会让手机白拉无用 JS
+        if "preload" in rel and str(link.get("as", "")).lower() == "script":
+            link.decompose()
+            continue
         href = link.get("href")
         if href and not href.startswith(("data:", "#")):
             link["href"] = rewrite_url(href, final_url)
@@ -539,10 +581,19 @@ def proxy():
     # 优先：真实浏览器渲染（仅 HTML 页面）
     render_error = ""
     if RENDER_ENABLED and not is_raw and p.scheme in ("http", "https"):
+        host_url = request.host_url
+        cached = _cache_get(host_url, target)
+        if cached:
+            resp = _send(cached, "text/html; charset=utf-8", 200)
+            resp.headers["X-Fruver-Cache"] = "HIT"
+            return resp
         try:
             with _render_lock:
-                body, _ = render_with_browser(target, current_token, request.host_url)
-            return _send(body, "text/html; charset=utf-8", 200)
+                body, _ = render_with_browser(target, current_token, host_url)
+            _cache_put(host_url, target, body)
+            resp = _send(body, "text/html; charset=utf-8", 200)
+            resp.headers["X-Fruver-Cache"] = "MISS"
+            return resp
         except Exception as e:
             render_error = str(e)[:300]
             app.logger.warning(f"render failed ({e}), fallback to static rewrite")

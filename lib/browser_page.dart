@@ -57,6 +57,11 @@ class _BrowserPageState extends State<BrowserPage> {
         },
         onWebResourceError: (e) {
           _setLoading(false);
+          // iOS 上「取消导航」不会区分：页面还在渲染时又点了刷新/再次跳转，
+          // 前一次请求被取消会报 errorCode=-999 (NSURLErrorCancelled)，
+          // 且 WebKit 照样回调 isForMainFrame=true。这不是加载失败，必须忽略，
+          // 否则会误弹“无法连接服务器”。
+          if (e.errorCode == -999) return;
           // 只有「主文档」加载失败才提示；页面里的图片/CSS/字体等
           // 子资源失败（很常见，如 favicon、preload）一律静默忽略，
           // 避免页面明明显示正常却弹“加载失败”误导用户。
@@ -77,9 +82,12 @@ class _BrowserPageState extends State<BrowserPage> {
           _lastErrorToast = now;
           if (mounted) {
             final isServer = widget.config.netMode == NetMode.server;
-            final hint = isServer
-                ? '无法连接服务器：请检查 IP、端口、token 是否正确，或服务器是否在线'
-                : '网页加载失败：${e.description}';
+            final timedOut = e.errorCode == -1001 || e.description.contains('timed out');
+            final hint = timedOut
+                ? '加载超时：服务器响应较慢或网络不稳定，请点刷新重试'
+                : (isServer
+                    ? '无法连接服务器：请检查 IP、端口、token 是否正确，或服务器是否在线'
+                    : '网页加载失败：${e.description}');
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(content: Text(hint), duration: const Duration(seconds: 4)),
             );
