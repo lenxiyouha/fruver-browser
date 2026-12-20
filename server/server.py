@@ -37,7 +37,7 @@ import mimetypes
 from pathlib import Path
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlparse, urljoin, quote, unquote
+from urllib.parse import urlparse, urljoin, quote, unquote, parse_qs, urlencode, urlunparse
 
 import requests
 from flask import Flask, request, Response, jsonify, send_file, abort
@@ -52,7 +52,7 @@ except Exception:
     sync_playwright = None
 
 # ---------------------------------------------------------------- 配置
-SERVER_VERSION = "2.0.2+4"
+SERVER_VERSION = "2.0.3+5"
 
 
 def b64e(text):
@@ -98,7 +98,7 @@ MAX_PROXY_BYTES = int(os.environ.get("FRUVER_MAX_PROXY_BYTES", str(40 * 1024 * 1
 
 # 网页渲染模式: 1=用真实浏览器渲染并内联资源(推荐), 0=静态重写回退
 RENDER_ENABLED = os.environ.get("FRUVER_RENDER", "1") != "0" and _PLAYWRIGHT_AVAILABLE
-RENDER_WAIT_MS = int(os.environ.get("FRUVER_RENDER_WAIT_MS", "1200"))  # 页面加载后额外等待（越短越快）
+RENDER_WAIT_MS = int(os.environ.get("FRUVER_RENDER_WAIT_MS", "800"))  # 页面加载后额外等待（越短越快）
 RENDER_MAX_BYTES = int(os.environ.get("FRUVER_RENDER_MAX_BYTES", str(12 * 1024 * 1024)))
 DESKTOP_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
@@ -110,8 +110,37 @@ _render_lock = threading.Lock()
 
 # 渲染结果短时缓存：慢网下用户常会刷新/重进同一页面，命中缓存可秒回，
 # 避免每次都要等 3 秒以上的浏览器渲染。只缓存成功渲染的 HTML。
-RENDER_CACHE_TTL = int(os.environ.get("FRUVER_RENDER_CACHE", "90"))  # 秒；0 关闭
-RENDER_CACHE_MAX = 24
+RENDER_CACHE_TTL = int(os.environ.get("FRUVER_RENDER_CACHE", "300"))  # 秒；0 关闭
+RENDER_CACHE_MAX = 48
+
+# raw 子资源（图片/CSS/字体）短时缓存：手机重复加载同一页面时可秒回
+RAW_CACHE_TTL = int(os.environ.get("FRUVER_RAW_CACHE", "300"))  # 秒
+RAW_CACHE_MAX = 200
+_raw_cache = {}          # target -> (expire_ts, body, content_type, status)
+_raw_cache_lock = threading.Lock()
+
+
+def _raw_cache_get(target):
+    if RAW_CACHE_TTL <= 0:
+        return None
+    now = time.time()
+    with _raw_cache_lock:
+        hit = _raw_cache.get(target)
+        if hit and hit[0] > now:
+            return hit[1], hit[2], hit[3]
+        if hit:
+            _raw_cache.pop(target, None)
+    return None
+
+
+def _raw_cache_put(target, body, content_type, status):
+    if RAW_CACHE_TTL <= 0 or not body or len(body) > 3 * 1024 * 1024:
+        return
+    with _raw_cache_lock:
+        _raw_cache[target] = (time.time() + RAW_CACHE_TTL, body, content_type, status)
+        if len(_raw_cache) > RAW_CACHE_MAX:
+            for k in list(_raw_cache.keys())[: len(_raw_cache) - RAW_CACHE_MAX]:
+                _raw_cache.pop(k, None)
 _render_cache = {}          # (host_url, target) -> (expire_ts, body_bytes)
 _render_cache_lock = threading.Lock()
 
@@ -215,7 +244,10 @@ def update_task(tid, **fields):
 def check_token():
     if not ACCESS_TOKEN:
         return True
-    token = request.headers.get("X-Token") or request.args.get("token")
+    token = (request.headers.get("X-Token")
+             or request.args.get("token")
+             or request.args.get("__fruver_t")
+             or request.form.get("__fruver_t"))
     return token == ACCESS_TOKEN
 
 
@@ -379,12 +411,12 @@ def render_with_browser(target, token="", base_url=""):
                            if route.request.resource_type in ("image", "media", "font")
                            else route.continue_())
                 page.goto(target, wait_until="domcontentloaded", timeout=25000)
-                # 给 JS 一点时间渲染，但绝不 long wait
+                # 给 JS 一点时间渲染，但绝不 long wait（load 最多等 RENDER_WAIT_MS，再多等 300ms）
                 try:
                     page.wait_for_load_state("load", timeout=RENDER_WAIT_MS)
                 except Exception:
                     pass
-                page.wait_for_timeout(RENDER_WAIT_MS)
+                page.wait_for_timeout(300)
                 html = page.content()
                 final_url = page.url
             finally:
@@ -434,6 +466,31 @@ def render_with_browser(target, token="", base_url=""):
             return f'url("{proxied(urljoin(final_url, u))}")'
         node["style"] = re.sub(r"url\((['\"]?)([^)]+?)\1\)", _style_repl, style)
 
+    # 懒加载图片兜底：没有 src 但有 data-src 等，直接填到 src 上（脚本已移除，
+    # 不兜底这些图永远不会显示）
+    for img in soup.find_all("img"):
+        if not img.get("src"):
+            for alt in ("data-src", "data-original", "data-lazy-src", "data-echo"):
+                v = img.get(alt)
+                if v and not str(v).startswith(("data:", "blob:")):
+                    img["src"] = v
+                    break
+
+    # <style> 块里的 url()（图标/背景图/字体）也改走代理，避免手机直连原站
+    def _css_url_repl(m):
+        raw_u = m.group(2).strip().strip('"\'')
+        if not raw_u or raw_u.startswith(("data:", "blob:", "#")):
+            return m.group(0)
+        full_u = urljoin(final_url, raw_u)
+        if urlparse(full_u).scheme not in ("http", "https"):
+            return m.group(0)
+        return f'url("{proxied(full_u)}")'
+
+    for st in soup.find_all("style"):
+        css = st.string if st.string is not None else st.get_text()
+        if css and "url(" in css:
+            st.string = re.sub(r"url\((['\"]?)([^)]+?)\1\)", _css_url_repl, css)
+
     # 外部 CSS / 字体 / 图标资源：href 改写成代理链接（CSS 内部的 url() 由
     # raw 静态代理在返回时按 CSS 基址再重写，见 _static_rewrite）
     for link in list(soup.find_all("link")):
@@ -446,16 +503,34 @@ def render_with_browser(target, token="", base_url=""):
         if href and not href.startswith(("data:", "#")):
             link["href"] = rewrite_url(href, final_url)
 
-    # 移除 script / noscript / iframe / 内联 SVG 脚本，杜绝手机端二次请求源站
-    for tag in soup.find_all(["script", "noscript", "iframe", "object", "embed", "svg"]):
+    # 移除 script / noscript / iframe 等可执行元素，杜绝手机端二次请求源站。
+    # 注意：不再删除 <svg>——Google 等站点的 logo/图标都是内联 SVG，
+    # 之前连 svg 一起删掉导致页面“图标全空、啥都没有”。这里只清 svg 里的脚本。
+    for tag in soup.find_all(["script", "noscript", "iframe", "object", "embed"]):
         tag.decompose()
+    for svg in soup.find_all("svg"):
+        for sc in svg.find_all("script"):
+            sc.decompose()
     # 移除所有 on* 事件属性（onclick/onerror/onload...），这些会在手机端
     # 动态构造并请求第三方域名，正是 waqy.qyoudp 这类畸形域名报错的来源
     for el in soup.find_all(True):
         for attr in list(el.attrs):
-            if attr.lower().startswith("on"):
+            low = attr.lower()
+            if low.startswith("on"):
                 del el[attr]
-            elif attr.lower() in ("srcdoc", "formaction", "xlink:href"):
+            elif low in ("srcdoc", "formaction"):
+                del el[attr]
+            elif low in ("href", "xlink:href") and \
+                    str(el.get(attr, "")).strip().lower().startswith("javascript:"):
+                del el[attr]
+    # 删除仅 JS 使用的数据属性（data-* / jsaction / jscontroller / nonce 等）：
+    # 脚本已全部移除，这些属性在手机端毫无用处，却占了 Google 等页面一大半体积。
+    for el in soup.find_all(True):
+        for attr in list(el.attrs):
+            low = attr.lower()
+            if low.startswith("data-") or low in (
+                    "jsaction", "jscontroller", "jsname", "jslog",
+                    "jsdata", "jsmodel", "nonce"):
                 del el[attr]
     for meta in soup.find_all("meta"):
         if "content-security-policy" in str(meta.get("http-equiv", "")).lower():
@@ -469,6 +544,20 @@ def render_with_browser(target, token="", base_url=""):
         full = urljoin(final_url, href)
         if urlparse(full).scheme in ("http", "https"):
             a["href"] = base_url + "/proxy?u=" + b64e(full) + suffix_token
+
+    # 表单（如 Google 搜索框）改写：表单 GET 提交会“替换” action 上的 query，
+    # 所以不能把 u/token 放 action 里，改成隐藏字段携带目标地址与 token。
+    for form in soup.find_all("form"):
+        action = form.get("action") or final_url
+        full = urljoin(final_url, action)
+        if urlparse(full).scheme not in ("http", "https"):
+            continue
+        form["action"] = base_url + "/proxy"
+        hu = soup.new_tag("input", attrs={"type": "hidden", "name": "__fruver_u", "value": b64e(full)})
+        form.insert(0, hu)
+        if token:
+            ht = soup.new_tag("input", attrs={"type": "hidden", "name": "__fruver_t", "value": token})
+            form.insert(1, ht)
 
     # 移除原有 base，注入指向服务器代理前缀的 base，
     # 让残留的相对 URL 也落到服务器而不是原站
@@ -567,9 +656,11 @@ def _static_rewrite(target, current_token):
 
 
 def _send(body, content_type, status, gzip_ok=True):
-    """统一回传：按需 gzip 压缩。"""
+    """统一回传：文本类内容按需 gzip 压缩（图片/字体等已压缩资源不重复压）。"""
     accept_encoding = request.headers.get("Accept-Encoding", "")
-    if gzip_ok and "gzip" in accept_encoding:
+    text_like = any(t in (content_type or "")
+                    for t in ("text/", "json", "javascript", "xml", "svg"))
+    if gzip_ok and text_like and "gzip" in accept_encoding:
         headers_out = {
             "Content-Type": content_type,
             "Content-Encoding": "gzip",
@@ -580,23 +671,37 @@ def _send(body, content_type, status, gzip_ok=True):
     return Response(body, status=status, headers=headers_out)
 
 
-@app.route("/proxy")
+@app.route("/proxy", methods=["GET", "POST"])
 def proxy():
     err = require_token()
     if err:
         return err
     target = request.args.get("url")
     if not target:
-        ub64 = request.args.get("u")
+        ub64 = (request.values.get("u") or request.values.get("__fruver_u") or "").strip()
         if ub64:
-            target = b64d(ub64.strip())
+            target = b64d(ub64)
     if not target:
         return Response("missing url", status=400)
+    # 表单提交（如 Google 搜索框回车）会附带 q=xxx 等字段：合并回目标地址
+    _skip = {"url", "u", "token", "__fruver_u", "__fruver_t", "raw"}
+    _extra = []
+    for src in (request.args, request.form):
+        for k, v in src.items():
+            if k not in _skip:
+                _extra.append((k, v))
+    if _extra:
+        p0 = urlparse(target)
+        q0 = parse_qs(p0.query, keep_blank_values=True)
+        for k, v in _extra:
+            q0.setdefault(k, []).append(v)
+        target = urlunparse(p0._replace(query=urlencode(q0, doseq=True)))
     # 阻止代理到服务器自身本地资源, 避免 SSRF 打到本机敏感端口
     p = urlparse(target)
     if p.scheme not in ("http", "https"):
         return Response("bad scheme", status=400)
-    current_token = request.args.get("token") or request.headers.get("X-Token", "")
+    current_token = (request.values.get("token") or request.values.get("__fruver_t")
+                     or request.headers.get("X-Token", ""))
 
     # raw=1 表示这是渲染页里的子资源请求（图片/CSS/字体），直接静态回传，
     # 绝不再走浏览器渲染，否则每张图片都会启动一次 Chromium。
@@ -624,6 +729,13 @@ def proxy():
 
     # 回退 / 子资源：静态重写
     try:
+        if is_raw:
+            hit_raw = _raw_cache_get(target)
+            if hit_raw:
+                rb, rct, rst = hit_raw
+                resp = _send(rb, rct, rst)
+                resp.headers["X-Fruver-RawCache"] = "HIT"
+                return resp
         body, content_type, status = _static_rewrite(target, current_token)
         # CSS 内部相对 url() 按 CSS 自身地址重写成代理链接，避免手机直连原站
         if "text/css" in content_type and is_raw:
@@ -641,6 +753,8 @@ def proxy():
                               body.decode("utf-8", "ignore")).encode("utf-8")
             except Exception:
                 pass
+        if is_raw and status == 200:
+            _raw_cache_put(target, body, content_type, status)
         return _send(body, content_type, status)
     except Exception as e:
         detail = [f"目标网址：{target}"]
