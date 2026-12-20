@@ -1,6 +1,6 @@
 # fruver server
 
-fruver browser 的服务器端中转服务（v2.1.0+5）。手机通过 App 输入服务器 IP 连接。
+fruver browser 的服务器端中转服务（v2.1.1+5）。手机通过 App 输入服务器 IP 连接。
 
 - **服务器网络**：真实浏览器渲染 + 资源按需代理 + gzip，默认按**移动端布局**（手机 UA + 390 宽视口）抓取，省流量。
 - **VNC 模式**：在服务器上运行一个有界面的 Chromium（移动端竖屏 500x760），画面通过 noVNC 实时回传到 App，可直接操作服务器浏览器；切回「服务器网络」时自动同步远程浏览器当前网页。
@@ -46,7 +46,14 @@ App ──> 服务器 8899 (nginx)
 | `FRUVER_VNC_W` / `FRUVER_VNC_H` | `500` / `760` | VNC 画面尺寸 |
 | `FRUVER_TOKEN` | 空 | 访问令牌（同时作为 VNC 密码） |
 
-## 4. 环境变量
+## 4. 视频下载 / 转码
+
+- 视频任务优先用 `yt-dlp` 解析页面链接（YouTube、B 站等，也能处理直链），解析失败再回退直接 HTTP 下载，并校验返回内容确实是视频文件。
+- 用 `ffmpeg` 转码为 H.265（`libx265`，CRF 26，默认最高 720p，`-tag:v hvc1` 保证 iPhone 可播放），音频 AAC，`+faststart`，手机边下边存后本地播放。
+- 常见报错：网站返回 412/需要登录时，服务端会被站点反爬拦截，可换该视频的直链或换其他来源；确认 `ffmpeg`、`ffprobe`、`yt-dlp` 均已安装（`/health` 里 `ffmpeg` 与 `yt_dlp` 应为 `true`）。
+- 之前的版本因 `scale` 滤镜引号写法错误（ffmpeg 报 `No such filter: 'ih)'`）以及 `hev1` 标签问题，导致所有视频转码失败或 iPhone 无法播放，v2.1.1+5 已修复。
+
+## 5. 环境变量
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
@@ -55,10 +62,10 @@ App ──> 服务器 8899 (nginx)
 | `FRUVER_TOKEN` | 空 | 访问令牌，设置后客户端需填同一令牌 |
 | `FRUVER_TTL_HOURS` | `24` | 任务完成后自动删除文件的小时数，`0` 禁用 |
 | `FRUVER_VIDEO_CRF` | `26` | 画质，越小越清晰越大（18-28） |
-| `FRUVER_VIDEO_PRESET` | `slow` | 编码速度，越慢越小 |
-| `FRUVER_VIDEO_HEIGHT` | `1080` | 视频最高分辨率 |
+| `FRUVER_VIDEO_PRESET` | `medium` | 编码速度，越慢越小（CPU 弱建议 `fast`） |
+| `FRUVER_VIDEO_HEIGHT` | `720` | 视频最高分辨率 |
 
-## 5. API 一览
+## 6. API 一览
 
 - `GET /health` — 连接测试（含 `vnc` 字段：是否安装了 VNC 组件）
 - `GET /proxy?u=<base64url 目标地址>` — 服务器网络网页（兼容 `url=`）
@@ -70,7 +77,7 @@ App ──> 服务器 8899 (nginx)
 - `GET /api/vnc/current` — 远程浏览器当前网址（切回渲染模式时同步）
 - `POST /api/vnc/back` / `forward` / `reload`
 
-## 6. 排障
+## 7. 排障
 
 ```bash
 systemctl status fruver fruver-vnc

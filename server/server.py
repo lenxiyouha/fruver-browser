@@ -23,6 +23,7 @@ fruver browser - 服务器端中转服务
 import os
 import re
 import io
+import sys
 import time
 import uuid
 import gzip
@@ -58,7 +59,7 @@ except Exception:
     sync_playwright = None
 
 # ---------------------------------------------------------------- 配置
-SERVER_VERSION = "2.1.0+5"
+SERVER_VERSION = "2.1.1+5"
 
 
 def b64e(text):
@@ -81,7 +82,9 @@ def b64d(token):
 
 HOST = os.environ.get("FRUVER_HOST", "0.0.0.0")
 PORT = int(os.environ.get("FRUVER_PORT", "8899"))
-DATA_DIR = Path(os.environ.get("FRUVER_DATA", "./fruver_data"))
+# 数据目录统一转成绝对路径：避免子进程 cwd 与相对路径叠加出现
+# fruver_data/files/fruver_data/files 这种嵌套目录。
+DATA_DIR = Path(os.environ.get("FRUVER_DATA", "./fruver_data")).expanduser().resolve()
 FILES_DIR = DATA_DIR / "files"
 TASKS_FILE = DATA_DIR / "tasks.json"
 
@@ -94,8 +97,10 @@ CLEAN_INTERVAL = 60  # 秒
 
 # 转码配置: CRF 越小画质越好体积越大; preset 越慢压得越小越吃 CPU
 VIDEO_CRF = os.environ.get("FRUVER_VIDEO_CRF", "26")
-VIDEO_PRESET = os.environ.get("FRUVER_VIDEO_PRESET", "slow")
-VIDEO_MAX_HEIGHT = int(os.environ.get("FRUVER_VIDEO_HEIGHT", "1080"))
+# 服务器通常只有几核 CPU，x265 的 slow 预设会让 1080p 转码慢到像卡死；
+# 默认 medium + 720p，画质在手机上依然清晰，转码速度快很多（可用环境变量覆盖）。
+VIDEO_PRESET = os.environ.get("FRUVER_VIDEO_PRESET", "medium")
+VIDEO_MAX_HEIGHT = int(os.environ.get("FRUVER_VIDEO_HEIGHT", "720"))
 VIDEO_AUDIO_BITRATE = os.environ.get("FRUVER_AUDIO_BITRATE", "96k")
 
 # 下载/代理超时与大小限制
@@ -271,6 +276,31 @@ def require_token():
 # ---------------------------------------------------------------- 工具
 def tool_exists(name):
     return shutil.which(name) is not None
+
+
+def find_ytdlp_cmd():
+    """定位 yt-dlp 可执行文件。
+
+    服务由 systemd 启动，PATH 里只有 /usr/bin，不含 .venv/bin，所以以前
+    `shutil.which("yt-dlp")` 一直是 False，视频解析分支从未执行。这里优先用
+    与当前解释器同目录的 yt-dlp，其次 PATH，最后回退 `python -m yt_dlp`。
+    """
+    try:
+        cand = Path(sys.executable).with_name("yt-dlp")
+        if cand.is_file() and os.access(str(cand), os.X_OK):
+            return [str(cand)]
+    except Exception:
+        pass
+    w = shutil.which("yt-dlp")
+    if w:
+        return [w]
+    try:
+        import importlib.util
+        if importlib.util.find_spec("yt_dlp") is not None:
+            return [sys.executable, "-m", "yt_dlp"]
+    except Exception:
+        pass
+    return None
 
 
 def safe_ext_from_url(url):
@@ -596,7 +626,7 @@ def health():
         "version": SERVER_VERSION,
         "time": datetime.now(timezone.utc).isoformat(),
         "ffmpeg": tool_exists("ffmpeg"),
-        "yt_dlp": tool_exists("yt-dlp") or tool_exists("youtube-dl"),
+        "yt_dlp": find_ytdlp_cmd() is not None,
         "ttl_hours": TTL_HOURS,
         "token_auth": bool(ACCESS_TOKEN),
         "render": RENDER_ENABLED,
@@ -1096,12 +1126,19 @@ def api_vnc_reload():
 
 
 # ---------------------------------------------------------------- 任务处理
-def download_file(url, dest, progress_cb):
-    """流式下载, 带进度回调。"""
-    headers = {"User-Agent": "Mozilla/5.0 (fruver-server)"}
+def download_file(url, dest, progress_cb, reject_html=False):
+    """流式下载, 带进度回调。reject_html=True 时遇到网页返回直接报错。"""
+    headers = {
+        "User-Agent": MOBILE_UA,
+        "Accept": "*/*",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    }
     with requests.get(url, headers=headers, stream=True, timeout=FETCH_TIMEOUT,
                       verify=False) as r:
         r.raise_for_status()
+        ctype = (r.headers.get("Content-Type") or "").lower()
+        if reject_html and ctype.startswith(("text/html", "application/xhtml")):
+            raise RuntimeError("链接返回的是网页，不是视频文件")
         total = int(r.headers.get("Content-Length", "0"))
         done = 0
         with open(dest, "wb") as f:
@@ -1114,31 +1151,116 @@ def download_file(url, dest, progress_cb):
     return dest
 
 
-def run_ffmpeg_transcode(src, dst, progress_cb):
-    """H.265 CRF 离线高质量转码, 从 src 提取进度。"""
+def download_with_ytdlp(url, tid, progress_cb):
+    """用 yt-dlp 解析网页/直链并下载最佳视频（支持 B 站、YouTube 等站点）。"""
+    cmd = find_ytdlp_cmd()
+    if not cmd:
+        raise RuntimeError("服务器未安装 yt-dlp")
+    outtmpl = str(FILES_DIR / (tid + "_yt.%(ext)s"))
+    args = cmd + [
+        "--no-playlist", "--newline", "--no-warnings",
+        "--restrict-filenames",
+        "--socket-timeout", "30", "--retries", "3",
+        "--merge-output-format", "mp4",
+        "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
+        "-o", outtmpl, url,
+    ]
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, bufsize=1)
+    pct_re = re.compile(r"\[download\]\s+([\d.]+)%")
+    tail = []
+    last = None
+    for line in proc.stdout:
+        line = line.rstrip()
+        tail.append(line)
+        if len(tail) > 30:
+            tail.pop(0)
+        m = pct_re.search(line)
+        if m:
+            p = min(68, 5 + int(float(m.group(1)) * 0.62))
+            if last is None or abs(p - last) >= 2:
+                last = p
+                progress_cb(p)
+    code = proc.wait()
+    if code != 0:
+        detail = " | ".join([x for x in tail[-6:] if x])[:400]
+        raise RuntimeError("yt-dlp 解析失败: " + (detail or ("exit %d" % code)))
+    cands = [p for p in FILES_DIR.glob(tid + "_yt.*")
+             if p.is_file() and p.suffix.lower() not in (".part", ".ytdl")]
+    if not cands:
+        raise RuntimeError("yt-dlp 未产出文件")
+    cands.sort(key=lambda p: p.stat().st_size, reverse=True)
+    return cands[0]
+
+
+def probe_media(path):
+    """用 ffprobe 校验是否为有效视频并读取时长；无效返回 None。"""
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-print_format", "json",
+             "-show_format", "-show_streams", str(path)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        if r.returncode != 0:
+            return None
+        info = json.loads(r.stdout.decode("utf-8", "ignore") or "{}")
+        streams = info.get("streams") or []
+        if not any(s.get("codec_type") == "video" for s in streams):
+            return None
+        fmt = info.get("format") or {}
+        try:
+            duration = float(fmt.get("duration") or 0)
+        except Exception:
+            duration = 0.0
+        return {"duration": duration, "format": fmt.get("format_name", ""),
+                "streams": streams}
+    except Exception:
+        return None
+
+
+def run_ffmpeg_transcode(src, dst, progress_cb, duration=0.0):
+    """H.265 CRF 离线高质量转码（输出 iOS 可播放的 hvc1 MP4）。"""
+    # 注意：scale 滤镜里的逗号必须用单引号包住，否则 ffmpeg 会把
+    # "min(720,ih)" 拆成两个滤镜，报 “No such filter: 'ih)'”，导致所有
+    # 视频转码直接失败。另外 iOS / AVPlayer 只认 hvc1 标签，libx265
+    # 默认写 hev1，必须显式 -tag:v hvc1，否则手机端“无法解析视频”。
+    vf = "scale=-2:'min(%d,ih)'" % VIDEO_MAX_HEIGHT
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-stats",
         "-i", str(src),
+        "-map", "0:v:0", "-map", "0:a:0?",
         "-c:v", "libx265", "-crf", VIDEO_CRF, "-preset", VIDEO_PRESET,
-        "-vf", f"scale=-2:min({VIDEO_MAX_HEIGHT},ih)",
+        "-vf", vf,
         "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", VIDEO_AUDIO_BITRATE,
+        "-tag:v", "hvc1",
+        "-c:a", "aac", "-b:a", VIDEO_AUDIO_BITRATE, "-ac", "2",
         "-movflags", "+faststart",
         str(dst),
     ]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, bufsize=1)
+    time_re = re.compile(r"time=(\d+):(\d+):(\d+(?:\.\d+)?)")
+    tail = []
+    last = None
     for line in proc.stdout:
-        # 简易进度: 从 ffmpeg stats 里抓取时间, 这里用粗略百分比
-        if "time=" in line:
-            progress_cb(85)  # 转码阶段显示 85%, 完成后置 100
+        line = line.rstrip()
+        tail.append(line)
+        if len(tail) > 30:
+            tail.pop(0)
+        m = time_re.search(line)
+        if m and duration > 0:
+            sec = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+            p = 75 + int(min(24.0, sec / duration * 24.0))
+            if last is None or p > last:
+                last = p
+                progress_cb(p)
     code = proc.wait()
     if code != 0:
-        raise RuntimeError(f"ffmpeg exited {code}")
+        detail = " | ".join([x for x in tail[-6:] if x])[:500]
+        raise RuntimeError("ffmpeg 转码失败: " + (detail or ("exit %d" % code)))
 
 
 def process_task(tid):
-    """后台处理: 下载 -> (视频)转码 -> 完成。"""
+    """后台处理: 下载/解析 -> (视频)转码 -> 完成。"""
     try:
         with _tasks_lock:
             task = _tasks.get(tid)
@@ -1146,55 +1268,79 @@ def process_task(tid):
             return
         kind = task["kind"]
         url = task["url"]
-        update_task(tid, status="downloading", progress=2, message="开始下载")
-
-        ext = safe_ext_from_url(url) or (".mp4" if kind == "video" else ".bin")
-        raw_name = f"{tid}_raw{ext}"
-        raw = FILES_DIR / raw_name
+        update_task(tid, status="downloading", progress=2, message="开始处理")
 
         def dl_progress(p):
-            update_task(tid, progress=p, message=f"下载中 {p}%")
+            update_task(tid, progress=p, message="下载中 %d%%" % p)
 
-        try:
-            download_file(url, raw, dl_progress)
-        except Exception as e:
-            # 视频尝试用 yt-dlp 下载(支持更多站点)
-            if kind == "video" and (tool_exists("yt-dlp") or tool_exists("yt-dlp")):
-                ytdlp = "yt-dlp" if tool_exists("yt-dlp") else "yt-dlp"
-                outtmpl = str(FILES_DIR / f"{tid}_raw.%(ext)s")
-                cmd = [ytdlp, "-f", "bestvideo[ext=mp4]+bestaudio/best[ext=mp4]/best",
-                       "-o", outtmpl, "--no-playlist", url]
-                r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   text=True, timeout=3600)
-                if r.returncode != 0:
-                    raise RuntimeError(r.stdout[-2000:])
-                candidates = list(FILES_DIR.glob(f"{tid}_raw.*"))
-                if not candidates:
-                    raise RuntimeError("yt-dlp 未产出文件")
-                raw = candidates[0]
-            else:
-                raise
-
-        update_task(tid, status="processing", progress=75,
-                    message="下载完成, 服务器处理中")
-
-        final_name = f"{tid}_fruver.mp4" if kind == "video" else raw.name
-        final = FILES_DIR / final_name
+        final = None
+        final_name = ""
+        info = None
 
         if kind == "video":
+            raw = None
+            errors = []
+            if find_ytdlp_cmd():
+                try:
+                    update_task(tid, progress=5, message="正在解析视频链接…")
+                    raw = download_with_ytdlp(url, tid, dl_progress)
+                except Exception as e:
+                    errors.append("解析: " + str(e)[:260])
+                    raw = None
+            if raw is None:
+                # 回退：直接按 HTTP 下载（仅适用于明确指向视频文件的直链）
+                ext = safe_ext_from_url(url) or ".mp4"
+                raw_try = FILES_DIR / (tid + "_raw" + ext)
+                try:
+                    update_task(tid, progress=5, message="尝试直接下载视频…")
+                    download_file(url, raw_try, dl_progress, reject_html=True)
+                    raw = raw_try
+                except Exception as e:
+                    errors.append("直链: " + str(e)[:260])
+                    if raw_try.exists():
+                        raw_try.unlink()
+                    raise RuntimeError("无法解析这个视频链接（" + "；".join(errors) + "）")
+
+            info = probe_media(raw)
+            if not info:
+                try:
+                    raw.unlink()
+                except OSError:
+                    pass
+                raise RuntimeError("下载到的文件不是有效视频（可能需要登录或网站有反爬限制）")
+
+            update_task(tid, status="processing", progress=75,
+                        message="下载完成，准备转码")
+            final_name = tid + "_fruver.mp4"
+            final = FILES_DIR / final_name
+
             if tool_exists("ffmpeg"):
-                update_task(tid, status="processing", message="H.265 高质量转码中")
-                run_ffmpeg_transcode(raw, final, lambda p: update_task(tid, progress=p))
+                update_task(tid, status="processing", progress=76,
+                            message="H.265 转码中…")
+                run_ffmpeg_transcode(
+                    raw, final,
+                    lambda p: update_task(tid, progress=p,
+                                          message="H.265 转码中 %d%%" % p),
+                    info.get("duration", 0.0),
+                )
                 if raw != final and raw.exists():
                     raw.unlink()
             else:
                 # 无 ffmpeg 则直接交付原文件
-                final = raw
-                final_name = raw.name
+                shutil.move(str(raw), str(final))
         else:
+            ext = safe_ext_from_url(url) or ".bin"
+            raw = FILES_DIR / (tid + "_raw" + ext)
+            download_file(url, raw, dl_progress)
+            update_task(tid, status="processing", progress=75,
+                        message="下载完成")
+            final = raw
+            final_name = raw.name
             if raw != final:
                 shutil.move(str(raw), str(final))
 
+        if not final or not final.exists() or final.stat().st_size <= 0:
+            raise RuntimeError("服务器未生成有效的下载文件")
         size = final.stat().st_size
         update_task(
             tid, status="done", progress=100,
@@ -1202,6 +1348,13 @@ def process_task(tid):
             size=size, finished_at=time.time(),
         )
     except Exception as e:
+        # 清理本次任务的半成品，避免占满磁盘
+        try:
+            for p in list(FILES_DIR.glob(tid + "_*")):
+                if p.is_file():
+                    p.unlink()
+        except Exception:
+            pass
         update_task(tid, status="error", progress=0,
                     error=str(e)[:1000], message="失败: " + str(e)[:300],
                     finished_at=time.time())
@@ -1240,6 +1393,8 @@ if __name__ == "__main__":
     print(f"[fruver] token auth : {'ON' if ACCESS_TOKEN else 'OFF'}")
     print(f"[fruver] TTL hours  : {TTL_HOURS}")
     print(f"[fruver] ffmpeg     : {'OK' if tool_exists('ffmpeg') else 'MISSING'}")
+    _yt = find_ytdlp_cmd()
+    print(f"[fruver] yt-dlp     : {'OK ' + ' '.join(_yt) if _yt else 'MISSING'}")
     print(f"[fruver] listening  : http://{HOST}:{PORT}")
     # 用生产级 WSGI 服务器（waitress）代替 Flask 开发服务器：
     # 开发服务器每个响应都 Connection: close，手机端并发轮询时偶发
