@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'config.dart';
 import 'api.dart';
+import 'vnc/vnc_view.dart';
 
 /// 浏览器页：支持 本机网络 / 服务器网络 / VNC 模式（直接操作服务器上的真实浏览器）
 class BrowserPage extends StatefulWidget {
@@ -40,6 +41,9 @@ class _BrowserPageState extends State<BrowserPage> {
   int _retryCount = 0;          // 主文档失败自动重试次数（最多 1 次）
 
   bool get _isVnc => widget.config.netMode == NetMode.vnc;
+  bool get _isAndroid => widget.config.netMode == NetMode.android;
+  String? _androidWsUrl;
+  String _androidStatus = '';
 
   void _toast(String msg) {
     if (!mounted) return;
@@ -127,8 +131,9 @@ class _BrowserPageState extends State<BrowserPage> {
       ));
 
     if (_isVnc) {
-      // 上次停留在 VNC 模式：启动后自动连接服务器浏览器
       WidgetsBinding.instance.addPostFrameCallback((_) => _startVnc());
+    } else if (_isAndroid) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _startAndroid());
     } else {
       _load(_currentUrl);
     }
@@ -168,6 +173,10 @@ class _BrowserPageState extends State<BrowserPage> {
     if (!normalized.contains('://')) normalized = 'https://$normalized';
     if (_isVnc) {
       _loadVncPage(normalized);
+      return;
+    }
+    if (_isAndroid) {
+      _toast('安卓桌面模式下无需输入网址，直接操作桌面即可');
       return;
     }
     _currentUrl = normalized;
@@ -256,6 +265,38 @@ class _BrowserPageState extends State<BrowserPage> {
     return _currentUrl;
   }
 
+  /// 启动安卓桌面：确保 VM 运行，拿到带 token 的 WebSocket 地址
+  Future<void> _startAndroid() async {
+    if (!widget.config.configured) {
+      _toast('请先在「设置」里填写服务器 IP');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _androidStatus = '正在启动安卓虚拟机…';
+    });
+    try {
+      await widget.api.androidStart();
+      final st = await widget.api.androidStatus();
+      if (st['ok'] != true) throw Exception(st['error'] ?? '状态读取失败');
+      final ws = (st['wsUrl'] ?? '') as String;
+      if (ws.isEmpty) throw Exception('服务器未返回 VNC 地址');
+      if (!mounted) return;
+      setState(() {
+        _androidWsUrl = ws;
+        _androidStatus = '';
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _androidStatus = '启动失败：$e';
+      });
+      _toast('安卓虚拟机启动失败：$e');
+    }
+  }
+
   /// 启动时已在 VNC 模式：远程还有网页就直接接上看，否则打开当前地址
   Future<void> _startVnc() async {
     if (!widget.config.configured) {
@@ -301,6 +342,7 @@ class _BrowserPageState extends State<BrowserPage> {
       await _vncNavigate(text);
       return;
     }
+    if (_isAndroid) return;
     _load(text);
   }
 
@@ -329,12 +371,17 @@ class _BrowserPageState extends State<BrowserPage> {
     final prev = widget.config.netMode;
     FocusScope.of(context).unfocus();
     if (mode == NetMode.vnc) {
-      // 先把手机 WebView 里当前正在看的网页同步给远程浏览器
       final cur = await _syncWebViewUrl();
       if (!mounted) return;
       setState(() => widget.config.netMode = mode);
       widget.config.save();
       await _loadVncPage(cur);
+      return;
+    }
+    if (mode == NetMode.android) {
+      setState(() => widget.config.netMode = mode);
+      widget.config.save();
+      await _startAndroid();
       return;
     }
     setState(() {
@@ -359,7 +406,7 @@ class _BrowserPageState extends State<BrowserPage> {
   Future<void> _goBack() async {
     if (_isVnc) {
       await _vncAction('back');
-    } else {
+    } else if (!_isAndroid) {
       await _controller.goBack();
     }
   }
@@ -367,7 +414,7 @@ class _BrowserPageState extends State<BrowserPage> {
   Future<void> _goForward() async {
     if (_isVnc) {
       await _vncAction('forward');
-    } else {
+    } else if (!_isAndroid) {
       await _controller.goForward();
     }
   }
@@ -375,6 +422,8 @@ class _BrowserPageState extends State<BrowserPage> {
   void _reload() {
     if (_isVnc) {
       _vncAction('reload');
+    } else if (_isAndroid) {
+      _startAndroid();
     } else {
       _controller.reload();
     }
@@ -382,6 +431,7 @@ class _BrowserPageState extends State<BrowserPage> {
 
   Future<void> _download(String kind) async {
     if (_isVnc) await _syncRemoteUrl();
+    if (_isAndroid) { _toast('安卓桌面请直接在桌面里下载文件'); return; }
     widget.onDownloadRequest(_currentUrl, kind);
   }
 
@@ -395,6 +445,7 @@ class _BrowserPageState extends State<BrowserPage> {
   Widget build(BuildContext context) {
     final isServer = widget.config.netMode == NetMode.server;
     final isVnc = widget.config.netMode == NetMode.vnc;
+    final isAndroid = widget.config.netMode == NetMode.android;
     return Scaffold(
       body: SafeArea(
         child: Column(
@@ -442,15 +493,19 @@ class _BrowserPageState extends State<BrowserPage> {
                       children: const {
                         NetMode.local: Padding(
                           padding: EdgeInsets.symmetric(vertical: 8),
-                          child: Text('本机网络'),
+                          child: Text('本机网络', style: TextStyle(fontSize: 12)),
                         ),
                         NetMode.server: Padding(
                           padding: EdgeInsets.symmetric(vertical: 8),
-                          child: Text('服务器网络'),
+                          child: Text('服务器网络', style: TextStyle(fontSize: 12)),
                         ),
                         NetMode.vnc: Padding(
                           padding: EdgeInsets.symmetric(vertical: 8),
-                          child: Text('VNC 模式'),
+                          child: Text('VNC', style: TextStyle(fontSize: 12)),
+                        ),
+                        NetMode.android: Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8),
+                          child: Text('安卓桌面', style: TextStyle(fontSize: 12)),
                         ),
                       },
                     ),
@@ -458,26 +513,28 @@ class _BrowserPageState extends State<BrowserPage> {
                 ],
               ),
             ),
-            if (isServer || isVnc)
+            if (isServer || isVnc || isAndroid)
               Padding(
                 padding: const EdgeInsets.only(top: 6, left: 12, right: 12),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(isVnc ? Icons.cast_connected : Icons.cloud_done,
+                    Icon(isVnc ? Icons.cast_connected : (isAndroid ? Icons.android : Icons.cloud_done),
                         size: 14,
-                        color: isVnc ? Colors.blue.shade700 : Colors.green.shade700),
+                        color: isVnc ? Colors.blue.shade700 : (isAndroid ? Colors.purple.shade700 : Colors.green.shade700)),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        isVnc
-                            ? 'VNC 模式：远程操作服务器上的真实浏览器，切回自动同步当前网页'
-                            : '经服务器 ${widget.config.serverHost} 渲染（资源由服务器代理，省流量）',
+                        isAndroid
+                            ? '安卓桌面：服务器 KVM 虚拟机，4GB 运存，可安装 APK / root'
+                            : (isVnc
+                                ? 'VNC 模式：远程操作服务器上的真实浏览器，切回自动同步当前网页'
+                                : '经服务器 ${widget.config.serverHost} 渲染（资源由服务器代理，省流量）'),
                         style: TextStyle(
                             fontSize: 12,
                             color: isVnc
                                 ? Colors.blue.shade700
-                                : Colors.green.shade700),
+                                : (isAndroid ? Colors.purple.shade700 : Colors.green.shade700)),
                       ),
                     ),
                   ],
@@ -487,48 +544,86 @@ class _BrowserPageState extends State<BrowserPage> {
               Column(
                 children: [
                   const LinearProgressIndicator(minHeight: 2),
-                  if (isServer || isVnc)
+                  if (isServer || isVnc || isAndroid)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Text(
-                          isVnc ? '正在连接服务器浏览器…' : '服务器正在渲染页面，请稍候…',
+                          isAndroid
+                              ? (_androidStatus.isNotEmpty ? _androidStatus : '正在启动安卓虚拟机，首次约需 30 秒…')
+                              : (isVnc ? '正在连接服务器浏览器…' : '服务器正在渲染页面，请稍候…'),
                           style: const TextStyle(fontSize: 11, color: Colors.grey)),
                     ),
                 ],
               ),
-            // WebView
-            Expanded(child: WebViewWidget(controller: _controller)),
+            // 主体：安卓模式用原生 VNC 视图，其余用 WebView
+            Expanded(
+              child: isAndroid
+                  ? (_androidWsUrl != null
+                      ? VncView(wsUrl: _androidWsUrl!, title: '安卓桌面')
+                      : Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_androidStatus.isEmpty)
+                                const CircularProgressIndicator(),
+                              const SizedBox(height: 12),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 24),
+                                child: Text(
+                                  _androidStatus.isEmpty ? '正在准备安卓桌面…' : _androidStatus,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(fontSize: 13, color: Colors.grey),
+                                ),
+                              ),
+                              if (_androidStatus.isNotEmpty)
+                                TextButton(onPressed: _startAndroid, child: const Text('重试')),
+                            ],
+                          ),
+                        ))
+                  : WebViewWidget(controller: _controller),
+            ),
             // 底部工具栏
             BottomAppBar(
               height: 56,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
+                  if (!isAndroid)
                   IconButton(
                     icon: const Icon(Icons.arrow_back),
                     onPressed: (isVnc || _canGoBack) ? _goBack : null,
                     tooltip: '后退',
                   ),
+                  if (!isAndroid)
                   IconButton(
                     icon: const Icon(Icons.arrow_forward),
                     onPressed: (isVnc || _canGoForward) ? _goForward : null,
                     tooltip: '前进',
                   ),
+                  if (!isAndroid)
                   IconButton(
                     icon: const Icon(Icons.refresh),
                     onPressed: _reload,
                     tooltip: '刷新',
                   ),
+                  if (!isAndroid)
                   IconButton(
                     icon: const Icon(Icons.video_file),
                     onPressed: () => _download('video'),
                     tooltip: '用服务器下载此视频',
                   ),
+                  if (!isAndroid)
                   IconButton(
                     icon: const Icon(Icons.file_download),
                     onPressed: () => _download('file'),
                     tooltip: '用服务器下载此文件',
                   ),
+                  if (isAndroid)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16),
+                      child: Text('在桌面中直接操作 · 顶部有键盘/Home/返回键',
+                          style: TextStyle(fontSize: 12, color: Colors.grey)),
+                    ),
                 ],
               ),
             ),

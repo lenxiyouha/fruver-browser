@@ -59,7 +59,7 @@ except Exception:
     sync_playwright = None
 
 # ---------------------------------------------------------------- 配置
-SERVER_VERSION = "2.1.2+5"
+SERVER_VERSION = "2.2.0+5"
 
 
 def b64e(text):
@@ -660,6 +660,7 @@ def health():
         "playwright": _PLAYWRIGHT_AVAILABLE,
         "vnc": bool(tool_exists("Xvfb") and tool_exists("x11vnc")
                     and tool_exists("websockify")),
+        "android": tool_exists("qemu-system-x86_64"),
     })
 
 
@@ -1240,6 +1241,87 @@ def api_vnc_reload():
         except Exception as e:
             return jsonify({"ok": False, "error": str(e)[:200]}), 502
     return jsonify({"ok": True})
+
+
+
+# ---------------------------------------------------------------- 安卓桌面（KVM Android-x86 -> 原生 VNC）
+# App 走 /android-ws(nginx, token 鉴权) -> websockify -> QEMU VNC(127.0.0.1:5901)，
+# 原生 RFB 客户端直连，不经 noVNC 网页。这里提供状态与按需启动接口。
+ANDROID_SERVICE = "fruver-android"
+
+def _android_running():
+    try:
+        r = subprocess.run(["systemctl", "is-active", ANDROID_SERVICE],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+        return r.stdout.decode().strip() == "active"
+    except Exception:
+        return False
+
+
+def _android_ws_url():
+    """生成带 token 的 WebSocket 地址（nginx 需要校验 token 才放行）。"""
+    hostport = request.host
+    hp = urlparse("http://" + hostport)
+    scheme = "wss" if request.scheme == "https" else "ws"
+    q = {}
+    if ACCESS_TOKEN:
+        q["token"] = ACCESS_TOKEN
+    qs = urlencode(q)
+    return "%s://%s/android-ws%s" % (scheme, hostport, ("?" + qs) if qs else "")
+
+
+@app.route("/api/android/status")
+def api_android_status():
+    err = require_token()
+    if err:
+        return err
+    running = _android_running()
+    # VNC 端口就绪才算可用
+    vnc_ready = False
+    try:
+        import socket
+        sk = socket.create_connection(("127.0.0.1", 5901), timeout=1.0)
+        sk.close()
+        vnc_ready = True
+    except Exception:
+        pass
+    return jsonify({
+        "ok": True,
+        "running": running,
+        "vnc": vnc_ready,
+        "wsUrl": _android_ws_url() if vnc_ready else "",
+        "apkPort": 5555,  # adb over TCP（hostfwd）
+    })
+
+
+@app.route("/api/android/start", methods=["POST"])
+def api_android_start():
+    err = require_token()
+    if err:
+        return err
+    if not _android_running():
+        try:
+            subprocess.run(["systemctl", "start", ANDROID_SERVICE], timeout=15,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as e:
+            return jsonify({"ok": False, "error": "启动服务失败: " + str(e)[:200]}), 500
+    # 等待 VNC 端口起来（Android 首次启动到桌面约需 30-60 秒）
+    import socket, time as _t
+    deadline = _t.time() + 75
+    ready = False
+    while _t.time() < deadline:
+        try:
+            sk = socket.create_connection(("127.0.0.1", 5901), timeout=1.0)
+            sk.close()
+            ready = True
+            break
+        except Exception:
+            _t.sleep(1.5)
+    if not ready:
+        return jsonify({"ok": False,
+                        "error": "安卓虚拟机已启动但 VNC 尚未就绪，请稍后重试"}), 503
+    return jsonify({"ok": True, "running": True, "vnc": True,
+                    "wsUrl": _android_ws_url(), "apkPort": 5555})
 
 
 # ---------------------------------------------------------------- 任务处理

@@ -45,6 +45,7 @@ TTL="${OLD_TTL:-24}"
 # ---------- 备份
 cp "$DIR/server.py" "$DIR/server.py.bak.$TS"
 [ -f "$DIR/vnc_daemon.py" ] && cp "$DIR/vnc_daemon.py" "$DIR/vnc_daemon.py.bak.$TS"
+[ -f "$DIR/android_daemon.py" ] && cp "$DIR/android_daemon.py" "$DIR/android_daemon.py.bak.$TS"
 [ -f "$DIR/requirements.txt" ] && cp "$DIR/requirements.txt" "$DIR/requirements.txt.bak.$TS"
 [ -f "$UNIT" ] && cp "$UNIT" "$UNIT.bak.$TS"
 echo "已备份旧文件（.bak.$TS）"
@@ -66,20 +67,23 @@ download() {
 echo "下载文件 ..."
 download "server.py" "$DIR/server.py.new" || { echo "❌ server.py 下载失败，已保留原文件"; exit 1; }
 download "vnc_daemon.py" "$DIR/vnc_daemon.py.new" || { echo "❌ vnc_daemon.py 下载失败，已保留原文件"; rm -f "$DIR/server.py.new"; exit 1; }
+download "android_daemon.py" "$DIR/android_daemon.py.new" || { echo "⚠️ android_daemon.py 下载失败，跳过安卓环境更新"; rm -f "$DIR/android_daemon.py.new"; }
 download "requirements.txt" "$DIR/requirements.txt.new" || { echo "⚠️ requirements 下载失败，沿用旧文件"; rm -f "$DIR/requirements.txt.new"; }
 
 # ---------- 语法校验后替换
-for f in server.py.new vnc_daemon.py.new; do
+for f in server.py.new vnc_daemon.py.new android_daemon.py.new; do
+  [ -f "$DIR/$f" ] || continue
   if ! python3 -c "import ast,sys; ast.parse(open(sys.argv[1],encoding='utf-8').read())" "$DIR/$f" 2>/dev/null; then
     echo "❌ $f 语法校验失败，已保留原文件"
-    rm -f "$DIR/server.py.new" "$DIR/vnc_daemon.py.new" "$DIR/requirements.txt.new"
+    rm -f "$DIR/server.py.new" "$DIR/vnc_daemon.py.new" "$DIR/android_daemon.py.new" "$DIR/requirements.txt.new"
     exit 1
   fi
 done
 mv "$DIR/server.py.new" "$DIR/server.py"
 mv "$DIR/vnc_daemon.py.new" "$DIR/vnc_daemon.py"
+[ -f "$DIR/android_daemon.py.new" ] && mv "$DIR/android_daemon.py.new" "$DIR/android_daemon.py"
 [ -f "$DIR/requirements.txt.new" ] && mv "$DIR/requirements.txt.new" "$DIR/requirements.txt"
-chmod +x "$DIR/vnc_daemon.py"
+chmod +x "$DIR/vnc_daemon.py" "$DIR/android_daemon.py"
 echo "文件已更新"
 
 # ---------- 系统依赖（VNC / noVNC / 中文字体）
@@ -91,6 +95,8 @@ if command -v apt-get >/dev/null 2>&1; then
   command -v websockify >/dev/null 2>&1 || NEED="$NEED websockify"
   [ -d /usr/share/novnc ] || NEED="$NEED novnc"
   fc-list :lang=zh >/dev/null 2>&1 || NEED="$NEED fonts-wqy-zenhei"
+  command -v qemu-system-x86_64 >/dev/null 2>&1 || NEED="$NEED qemu-system-x86"
+  command -v adb >/dev/null 2>&1 || NEED="$NEED adb"
   if [ -n "$NEED" ]; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq || true

@@ -94,6 +94,24 @@ class ApiService {
     }
   }
 
+  /// 安卓桌面（KVM 虚拟机）状态：{ok, running, wsUrl, apkPort}
+  Future<Map<String, dynamic>> androidStatus() async {
+    final r = await http
+        .get(_uri('/api/android/status'), headers: _headers)
+        .timeout(const Duration(seconds: 12));
+    if (r.statusCode != 200) throw Exception('HTTP ${r.statusCode}');
+    return json.decode(r.body) as Map<String, dynamic>;
+  }
+
+  /// 确保安卓虚拟机已启动（首次进入安卓模式时调用）
+  Future<Map<String, dynamic>> androidStart() async {
+    final r = await http
+        .post(_uri('/api/android/start'), headers: _headers)
+        .timeout(const Duration(seconds: 90));
+    if (r.statusCode != 200) throw Exception('HTTP ${r.statusCode}');
+    return json.decode(r.body) as Map<String, dynamic>;
+  }
+
   /// 提交任务
   Future<Task> submitTask(String url, String kind,
       {Map<String, dynamic>? options}) async {
