@@ -42,6 +42,58 @@ class ApiService {
         .toString();
   }
 
+  /// VNC 远程浏览器状态：{ok, running, url, title, page}
+  Future<Map<String, dynamic>> vncStatus() async {
+    final r = await http
+        .get(_uri('/api/vnc/status'), headers: _headers)
+        .timeout(const Duration(seconds: 8));
+    if (r.statusCode != 200) throw Exception('HTTP ${r.statusCode}');
+    return json.decode(r.body) as Map<String, dynamic>;
+  }
+
+  /// 让服务器上的真实浏览器打开指定网址，返回 {ok, url, page(noVNC 页面地址)}
+  Future<Map<String, dynamic>> vncOpen(String url) async {
+    final r = await http
+        .post(_uri('/api/vnc/open'), headers: {
+          'Content-Type': 'application/json',
+          ..._headers,
+        }, body: json.encode({'url': url}))
+        .timeout(const Duration(seconds: 35));
+    final j = json.decode(r.body) as Map<String, dynamic>;
+    if (r.statusCode != 200 || j['ok'] != true) {
+      throw Exception(j['error'] ?? 'VNC 打开失败');
+    }
+    return j;
+  }
+
+  /// 读取远程浏览器当前网址（切回服务器渲染模式时同步网页用）
+  Future<String?> vncCurrent() async {
+    final r = await http
+        .get(_uri('/api/vnc/current'), headers: _headers)
+        .timeout(const Duration(seconds: 8));
+    if (r.statusCode != 200) return null;
+    final j = json.decode(r.body) as Map<String, dynamic>;
+    if (j['ok'] != true) return null;
+    final u = (j['url'] ?? '') as String;
+    if (u.startsWith('http://') || u.startsWith('https://')) return u;
+    return null;
+  }
+
+  /// 控制远程浏览器：back / forward / reload
+  Future<void> vncAction(String action) async {
+    final r = await http
+        .post(_uri('/api/vnc/$action'), headers: _headers)
+        .timeout(const Duration(seconds: 12));
+    if (r.statusCode != 200) {
+      String msg = 'HTTP ${r.statusCode}';
+      try {
+        final j = json.decode(r.body) as Map<String, dynamic>;
+        if (j['error'] != null) msg = j['error'].toString();
+      } catch (_) {}
+      throw Exception(msg);
+    }
+  }
+
   /// 提交任务
   Future<Task> submitTask(String url, String kind,
       {Map<String, dynamic>? options}) async {

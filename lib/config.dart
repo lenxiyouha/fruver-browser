@@ -1,7 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 网络模式：本机直连（走手机网络） / 服务器中转（走服务器网络）
-enum NetMode { local, server }
+/// 网络模式：本机直连（走手机网络） / 服务器中转（走服务器网络） / VNC（操作服务器上的真实浏览器）
+enum NetMode { local, server, vnc }
 
 /// 应用配置，持久化到 SharedPreferences
 class AppConfig {

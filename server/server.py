@@ -43,6 +43,12 @@ import requests
 from flask import Flask, request, Response, jsonify, send_file, abort
 from bs4 import BeautifulSoup
 
+# CDP 客户端（VNC 模式控制服务器上的真实浏览器；未安装时 VNC 不可用）
+try:
+    import websocket as _ws_client
+except Exception:
+    _ws_client = None
+
 # Playwright 真实浏览器渲染（可选，未安装时自动回退到静态重写）
 try:
     from playwright.sync_api import sync_playwright
@@ -52,7 +58,7 @@ except Exception:
     sync_playwright = None
 
 # ---------------------------------------------------------------- 配置
-SERVER_VERSION = "2.0.3+5"
+SERVER_VERSION = "2.1.0+5"
 
 
 def b64e(text):
@@ -102,6 +108,11 @@ RENDER_WAIT_MS = int(os.environ.get("FRUVER_RENDER_WAIT_MS", "800"))  # 页面�
 RENDER_MAX_BYTES = int(os.environ.get("FRUVER_RENDER_MAX_BYTES", str(12 * 1024 * 1024)))
 DESKTOP_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+# 默认移动端布局：用 Android Chrome 的手机 UA + 390 宽移动视口抓取/渲染，
+# 网站会返回移动版页面，手机 WebView 里排版就是移动端布局（也更省流量）。
+MOBILE_UA = ("Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
+             "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+MOBILE_VIEWPORT = {"width": 390, "height": 844}
 
 # 渲染用的浏览器进程单例（懒启动）+ 串行锁（避免并发把内存吃满）
 _pw = None
@@ -400,8 +411,11 @@ def render_with_browser(target, token="", base_url=""):
         )
         try:
             ctx = browser.new_context(
-                user_agent=DESKTOP_UA,
-                viewport={"width": 1280, "height": 900},
+                user_agent=MOBILE_UA,
+                viewport=MOBILE_VIEWPORT,
+                device_scale_factor=1,
+                is_mobile=True,
+                has_touch=True,
                 locale="zh-CN",
             )
             try:
@@ -587,6 +601,8 @@ def health():
         "token_auth": bool(ACCESS_TOKEN),
         "render": RENDER_ENABLED,
         "playwright": _PLAYWRIGHT_AVAILABLE,
+        "vnc": bool(tool_exists("Xvfb") and tool_exists("x11vnc")
+                    and tool_exists("websockify")),
     })
 
 
@@ -595,7 +611,7 @@ def health():
 def _static_rewrite(target, current_token):
     """回退方案：静态抓取 + 链接重写（带 token）。逐步跟踪重定向并拦截畸形域名。"""
     headers = {
-        "User-Agent": DESKTOP_UA,
+        "User-Agent": MOBILE_UA,
         "Accept-Encoding": "identity",
     }
     # 手动跟踪重定向，检测被注入的畸形域名（DNS 污染 / HTTP 劫持）
@@ -867,6 +883,215 @@ def api_delete(tid):
                 p.unlink()
         del _tasks[tid]
     save_tasks()
+    return jsonify({"ok": True})
+
+
+
+# ---------------------------------------------------------------- VNC 远程浏览器（服务器真实浏览器 -> noVNC）
+# VNC 模式：服务器上常驻一个有界面的 Chromium（移动视口），通过 noVNC 把画面
+# 实时回传给 App；这里通过 CDP(9222) 控制它导航/前进/后退/刷新，并在切回
+# 服务器渲染模式时读取它的当前网址，实现“两边同步同一网页”。
+VNC_CDP_PORT = int(os.environ.get("FRUVER_VNC_CDP_PORT", "9222"))
+VNC_CDP_BASE = "http://127.0.0.1:%d" % VNC_CDP_PORT
+_vnc_lock = threading.Lock()
+
+
+def _vnc_cdp_ready(timeout=1.0):
+    try:
+        r = requests.get(VNC_CDP_BASE + "/json/version", timeout=timeout)
+        return r.status_code == 200
+    except Exception:
+        return False
+
+
+def _vnc_ensure(timeout=22):
+    """确保 VNC 浏览器服务（fruver-vnc）已启动，并等待 CDP 端口就绪。"""
+    if _vnc_cdp_ready(0.8):
+        return True
+    try:
+        subprocess.run(["systemctl", "start", "fruver-vnc"], timeout=8,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if _vnc_cdp_ready(1.0):
+            return True
+        time.sleep(0.4)
+    return False
+
+
+def _vnc_page():
+    r = requests.get(VNC_CDP_BASE + "/json/list", timeout=3)
+    pages = [p for p in r.json()
+             if p.get("type") == "page"
+             and not str(p.get("url", "")).startswith("devtools://")]
+    for p in pages:
+        if str(p.get("url", "")).startswith(("http://", "https://")):
+            return p
+    return pages[0] if pages else None
+
+
+def _vnc_cdp(method, params=None, timeout=10):
+    """向远程浏览器当前页面发一条 CDP 指令并等待返回。"""
+    if _ws_client is None:
+        raise RuntimeError("缺少 websocket-client，请重新执行更新脚本安装依赖")
+    page = _vnc_page()
+    if not page or not page.get("webSocketDebuggerUrl"):
+        raise RuntimeError("服务器浏览器未就绪")
+    ws = _ws_client.create_connection(page["webSocketDebuggerUrl"],
+                                      timeout=timeout, suppress_origin=True)
+    try:
+        ws.send(json.dumps({"id": 1, "method": method, "params": params or {}}))
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            msg = json.loads(ws.recv())
+            if msg.get("id") == 1:
+                if msg.get("error"):
+                    raise RuntimeError(str(msg["error"])[:300])
+                return msg.get("result") or {}
+        raise RuntimeError("CDP 等待超时")
+    finally:
+        try:
+            ws.close()
+        except Exception:
+            pass
+
+
+def _vnc_nav_url(user_url):
+    u = (user_url or "").strip()
+    if not u:
+        return ""
+    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", u):
+        u = "https://" + u
+    p = urlparse(u)
+    if p.scheme not in ("http", "https") or not p.netloc:
+        return ""
+    return u
+
+
+def _vnc_page_url():
+    """生成 noVNC 页面完整地址（自动连接 + 自适应缩放 + VNC 密码）。"""
+    hostport = request.host
+    hp = urlparse("http://" + hostport)
+    params = {
+        "autoconnect": "true",
+        "resize": "scale",
+        "reconnect": "true",
+        "reconnect_delay": "1000",
+        "path": "vnc-ws",
+        "host": hp.hostname or "",
+        "port": str(hp.port or 80),
+    }
+    if ACCESS_TOKEN:
+        params["password"] = ACCESS_TOKEN[:8]
+    scheme = request.scheme or "http"
+    return "%s://%s/novnc/vnc.html?%s" % (scheme, hostport, urlencode(params))
+
+
+@app.route("/api/vnc/status")
+def api_vnc_status():
+    err = require_token()
+    if err:
+        return err
+    ready = _vnc_cdp_ready(1.0)
+    url, title = "", ""
+    if ready:
+        try:
+            page = _vnc_page()
+            if page:
+                url = str(page.get("url", ""))
+                title = str(page.get("title", ""))
+                if url.startswith(("about:", "chrome-error://", "data:")):
+                    url = ""
+        except Exception:
+            pass
+    return jsonify({"ok": True, "running": ready, "url": url, "title": title,
+                    "page": _vnc_page_url()})
+
+
+@app.route("/api/vnc/open", methods=["POST"])
+def api_vnc_open():
+    err = require_token()
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    target = _vnc_nav_url(data.get("url") or request.values.get("url") or "")
+    if not target:
+        return jsonify({"ok": False, "error": "网址无效"}), 400
+    with _vnc_lock:
+        if not _vnc_ensure():
+            return jsonify({"ok": False,
+                            "error": "服务器浏览器未启动，请检查 fruver-vnc 服务"}), 503
+        try:
+            _vnc_cdp("Page.navigate", {"url": target})
+        except Exception as e:
+            return jsonify({"ok": False, "error": "远程浏览器导航失败：" + str(e)[:200]}), 502
+    return jsonify({"ok": True, "url": target, "page": _vnc_page_url()})
+
+
+@app.route("/api/vnc/current")
+def api_vnc_current():
+    err = require_token()
+    if err:
+        return err
+    if not _vnc_cdp_ready(1.0):
+        return jsonify({"ok": False, "error": "VNC 浏览器未运行", "url": ""})
+    try:
+        page = _vnc_page()
+        u = str((page or {}).get("url", ""))
+        t = str((page or {}).get("title", ""))
+        if u.startswith(("about:", "chrome-error://", "data:")):
+            u = ""
+        return jsonify({"ok": True, "url": u, "title": t})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)[:200], "url": ""})
+
+
+def _vnc_go_history(delta):
+    with _vnc_lock:
+        if not _vnc_cdp_ready(1.0):
+            return jsonify({"ok": False, "error": "VNC 浏览器未运行"}), 503
+        try:
+            hist = _vnc_cdp("Page.getNavigationHistory")
+            entries = hist.get("entries") or []
+            idx = int(hist.get("currentIndex", 0)) + delta
+            if 0 <= idx < len(entries):
+                _vnc_cdp("Page.navigateToHistoryEntry", {"entryId": entries[idx]["id"]},
+                         timeout=6)
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)[:200]}), 502
+    return jsonify({"ok": True})
+
+
+@app.route("/api/vnc/back", methods=["POST"])
+def api_vnc_back():
+    err = require_token()
+    if err:
+        return err
+    return _vnc_go_history(-1)
+
+
+@app.route("/api/vnc/forward", methods=["POST"])
+def api_vnc_forward():
+    err = require_token()
+    if err:
+        return err
+    return _vnc_go_history(1)
+
+
+@app.route("/api/vnc/reload", methods=["POST"])
+def api_vnc_reload():
+    err = require_token()
+    if err:
+        return err
+    with _vnc_lock:
+        if not _vnc_cdp_ready(1.0):
+            return jsonify({"ok": False, "error": "VNC 浏览器未运行"}), 503
+        try:
+            _vnc_cdp("Page.reload", {"ignoreCache": False})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)[:200]}), 502
     return jsonify({"ok": True})
 
 

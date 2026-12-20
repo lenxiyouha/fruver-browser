@@ -4,7 +4,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'config.dart';
 import 'api.dart';
 
-/// 浏览器页：支持本机网络 / 服务器网络两种模式
+/// 浏览器页：支持 本机网络 / 服务器网络 / VNC 模式（直接操作服务器上的真实浏览器）
 class BrowserPage extends StatefulWidget {
   final AppConfig config;
   final ApiService api;
@@ -34,6 +34,15 @@ class _BrowserPageState extends State<BrowserPage> {
   String _lastRequestUrl = '';  // 最近一次真正交给 WebView 加载的地址
   int _retryCount = 0;          // 主文档失败自动重试次数（最多 1 次）
 
+  bool get _isVnc => widget.config.netMode == NetMode.vnc;
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), duration: const Duration(seconds: 4)),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -56,7 +65,7 @@ class _BrowserPageState extends State<BrowserPage> {
           _pageLoadedOk = true;
           _retryCount = 0;
           _setLoading(false);
-          _updateNavButtons();
+          if (!_isVnc) _updateNavButtons();
         },
         onWebResourceError: (e) {
           _setLoading(false);
@@ -84,9 +93,8 @@ class _BrowserPageState extends State<BrowserPage> {
             Future.delayed(const Duration(milliseconds: 800), () {
               if (mounted) {
                 _setLoading(true);
-                _controller.loadRequest(Uri.parse(_lastRequestUrl.isNotEmpty
-                    ? _lastRequestUrl
-                    : _resolve(_currentUrl)));
+                _controller.loadRequest(Uri.parse(
+                    _lastRequestUrl.isNotEmpty ? _lastRequestUrl : _currentUrl));
               }
             });
             return;
@@ -100,20 +108,25 @@ class _BrowserPageState extends State<BrowserPage> {
           }
           _lastErrorToast = now;
           if (mounted) {
-            final isServer = widget.config.netMode == NetMode.server;
-            final timedOut = e.errorCode == -1001 || e.description.contains('timed out');
+            final isServer = widget.config.netMode != NetMode.local;
+            final timedOut =
+                e.errorCode == -1001 || e.description.contains('timed out');
             final hint = timedOut
                 ? '加载超时：服务器响应较慢或网络不稳定，请点刷新重试'
                 : (isServer
                     ? '无法连接服务器：请检查 IP、端口、token 是否正确，或服务器是否在线'
                     : '网页加载失败：${e.description}');
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(hint), duration: const Duration(seconds: 4)),
-            );
+            _toast(hint);
           }
         },
       ));
-    _load(_currentUrl);
+
+    if (_isVnc) {
+      // 上次停留在 VNC 模式：启动后自动连接服务器浏览器
+      WidgetsBinding.instance.addPostFrameCallback((_) => _startVnc());
+    } else {
+      _load(_currentUrl);
+    }
   }
 
   void _setLoading(bool v) {
@@ -148,24 +161,173 @@ class _BrowserPageState extends State<BrowserPage> {
   void _load(String userUrl) {
     var normalized = userUrl.trim();
     if (!normalized.contains('://')) normalized = 'https://$normalized';
+    if (_isVnc) {
+      _loadVncPage(normalized);
+      return;
+    }
     _currentUrl = normalized;
     _addr.text = normalized;
     _lastRequestUrl = _resolve(normalized);
     _controller.loadRequest(Uri.parse(_lastRequestUrl));
   }
 
-  void _navigate() {
+  // ---------------------------------------------------------------- VNC 模式
+  /// 进入 / 重新加载 noVNC 页面，并让远程浏览器打开指定网址
+  Future<void> _loadVncPage(String userUrl) async {
+    var normalized = userUrl.trim();
+    if (normalized.isEmpty) normalized = widget.config.homeUrl;
+    if (!normalized.contains('://')) normalized = 'https://$normalized';
+    _currentUrl = normalized;
+    _addr.text = normalized;
+    if (!widget.config.configured) {
+      _toast('请先在「设置」里填写服务器 IP');
+      _setLoading(false);
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final res = await widget.api.vncOpen(normalized);
+      final page = (res['page'] ?? '') as String;
+      if (page.isEmpty) throw Exception('服务器未返回 VNC 页面地址');
+      _lastRequestUrl = page;
+      await _controller.loadRequest(Uri.parse(page));
+    } catch (e) {
+      _setLoading(false);
+      _toast('无法连接服务器浏览器：$e');
+    }
+  }
+
+  /// VNC 模式下地址栏导航：只让远程浏览器跳转，不重载 noVNC 页面
+  Future<void> _vncNavigate(String userUrl) async {
+    var normalized = userUrl.trim();
+    if (normalized.isEmpty) return;
+    if (!normalized.contains('://')) normalized = 'https://$normalized';
+    _currentUrl = normalized;
+    _addr.text = normalized;
+    if (!widget.config.configured) {
+      _toast('请先在「设置」里填写服务器 IP');
+      return;
+    }
+    _setLoading(true);
+    try {
+      await widget.api.vncOpen(normalized);
+    } catch (e) {
+      _toast('远程浏览器打开失败：$e');
+    }
+    _setLoading(false);
+  }
+
+  /// 读取远程浏览器当前网址（切回服务器渲染模式 / 下载时同步用）
+  Future<String> _syncRemoteUrl() async {
+    try {
+      final cur = await widget.api.vncCurrent();
+      if (cur != null && cur.isNotEmpty) {
+        _currentUrl = cur;
+        _addr.text = cur;
+      }
+    } catch (_) {}
+    return _currentUrl;
+  }
+
+  /// 启动时已在 VNC 模式：远程还有网页就直接接上看，否则打开当前地址
+  Future<void> _startVnc() async {
+    if (!widget.config.configured) {
+      _toast('请先在「设置」里填写服务器 IP');
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final st = await widget.api.vncStatus();
+      final remote = (st['url'] ?? '') as String;
+      final page = (st['page'] ?? '') as String;
+      if (st['running'] == true &&
+          remote.startsWith('http') &&
+          page.startsWith('http')) {
+        _currentUrl = remote;
+        _addr.text = remote;
+        _lastRequestUrl = page;
+        await _controller.loadRequest(Uri.parse(page));
+        return;
+      }
+    } catch (_) {}
+    await _loadVncPage(_currentUrl);
+  }
+
+  Future<void> _vncAction(String action) async {
+    try {
+      await widget.api.vncAction(action);
+      if (action == 'back' || action == 'forward') {
+        await Future.delayed(const Duration(milliseconds: 900));
+        await _syncRemoteUrl();
+      }
+    } catch (e) {
+      _toast('远程浏览器操作失败：$e');
+    }
+  }
+
+  // ---------------------------------------------------------------- 导航
+  Future<void> _navigate() async {
     final text = _addr.text.trim();
     if (text.isEmpty) return;
     FocusScope.of(context).unfocus();
+    if (_isVnc) {
+      await _vncNavigate(text);
+      return;
+    }
     _load(text);
   }
 
-  void _switchMode(NetMode mode) {
+  Future<void> _switchMode(NetMode mode) async {
     if (mode == widget.config.netMode) return;
-    setState(() => widget.config.netMode = mode);
+    final prev = widget.config.netMode;
+    FocusScope.of(context).unfocus();
+    if (mode == NetMode.vnc) {
+      setState(() => widget.config.netMode = mode);
+      widget.config.save();
+      await _loadVncPage(_currentUrl);
+      return;
+    }
+    setState(() {
+      widget.config.netMode = mode;
+      _loading = true;
+    });
     widget.config.save();
-    _load(_currentUrl); // 用新模式重新加载当前页
+    if (prev == NetMode.vnc) {
+      // 从 VNC 切回：先向服务器读取远程浏览器当前网页，再用所选模式加载同一页
+      await _syncRemoteUrl();
+    }
+    if (!mounted) return;
+    setState(() => _loading = false);
+    _load(_currentUrl);
+  }
+
+  Future<void> _goBack() async {
+    if (_isVnc) {
+      await _vncAction('back');
+    } else {
+      await _controller.goBack();
+    }
+  }
+
+  Future<void> _goForward() async {
+    if (_isVnc) {
+      await _vncAction('forward');
+    } else {
+      await _controller.goForward();
+    }
+  }
+
+  void _reload() {
+    if (_isVnc) {
+      _vncAction('reload');
+    } else {
+      _controller.reload();
+    }
+  }
+
+  Future<void> _download(String kind) async {
+    if (_isVnc) await _syncRemoteUrl();
+    widget.onDownloadRequest(_currentUrl, kind);
   }
 
   @override
@@ -177,6 +339,7 @@ class _BrowserPageState extends State<BrowserPage> {
   @override
   Widget build(BuildContext context) {
     final isServer = widget.config.netMode == NetMode.server;
+    final isVnc = widget.config.netMode == NetMode.vnc;
     return Scaffold(
       body: SafeArea(
         child: Column(
@@ -210,7 +373,7 @@ class _BrowserPageState extends State<BrowserPage> {
                 ],
               ),
             ),
-            // 网络模式切换
+            // 模式切换：本机网络 / 服务器网络 / VNC 模式
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
@@ -230,24 +393,36 @@ class _BrowserPageState extends State<BrowserPage> {
                           padding: EdgeInsets.symmetric(vertical: 8),
                           child: Text('服务器网络'),
                         ),
+                        NetMode.vnc: Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8),
+                          child: Text('VNC 模式'),
+                        ),
                       },
                     ),
                   ),
                 ],
               ),
             ),
-            if (isServer)
+            if (isServer || isVnc)
               Padding(
                 padding: const EdgeInsets.only(top: 6, left: 12, right: 12),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.cloud_done, size: 14, color: Colors.green.shade700),
+                    Icon(isVnc ? Icons.cast_connected : Icons.cloud_done,
+                        size: 14,
+                        color: isVnc ? Colors.blue.shade700 : Colors.green.shade700),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        '经服务器 ${widget.config.serverHost} 渲染（资源由服务器代理，省流量）',
-                        style: TextStyle(fontSize: 12, color: Colors.green.shade700),
+                        isVnc
+                            ? 'VNC 模式：远程操作服务器上的真实浏览器，切回自动同步当前网页'
+                            : '经服务器 ${widget.config.serverHost} 渲染（资源由服务器代理，省流量）',
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: isVnc
+                                ? Colors.blue.shade700
+                                : Colors.green.shade700),
                       ),
                     ),
                   ],
@@ -257,11 +432,12 @@ class _BrowserPageState extends State<BrowserPage> {
               Column(
                 children: [
                   const LinearProgressIndicator(minHeight: 2),
-                  if (isServer)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 4),
-                      child: Text('服务器正在渲染页面，请稍候…',
-                          style: TextStyle(fontSize: 11, color: Colors.grey)),
+                  if (isServer || isVnc)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Text(
+                          isVnc ? '正在连接服务器浏览器…' : '服务器正在渲染页面，请稍候…',
+                          style: const TextStyle(fontSize: 11, color: Colors.grey)),
                     ),
                 ],
               ),
@@ -275,30 +451,27 @@ class _BrowserPageState extends State<BrowserPage> {
                 children: [
                   IconButton(
                     icon: const Icon(Icons.arrow_back),
-                    onPressed: _canGoBack ? () => _controller.goBack() : null,
+                    onPressed: (isVnc || _canGoBack) ? _goBack : null,
                     tooltip: '后退',
                   ),
                   IconButton(
                     icon: const Icon(Icons.arrow_forward),
-                    onPressed:
-                        _canGoForward ? () => _controller.goForward() : null,
+                    onPressed: (isVnc || _canGoForward) ? _goForward : null,
                     tooltip: '前进',
                   ),
                   IconButton(
                     icon: const Icon(Icons.refresh),
-                    onPressed: () => _controller.reload(),
+                    onPressed: _reload,
                     tooltip: '刷新',
                   ),
                   IconButton(
                     icon: const Icon(Icons.video_file),
-                    onPressed: () =>
-                        widget.onDownloadRequest(_currentUrl, 'video'),
+                    onPressed: () => _download('video'),
                     tooltip: '用服务器下载此视频',
                   ),
                   IconButton(
                     icon: const Icon(Icons.file_download),
-                    onPressed: () =>
-                        widget.onDownloadRequest(_currentUrl, 'file'),
+                    onPressed: () => _download('file'),
                     tooltip: '用服务器下载此文件',
                   ),
                 ],
