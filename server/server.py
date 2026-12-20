@@ -201,17 +201,33 @@ COMMON_TLDS = {
 }
 
 
+# 已知的品牌/新 gTLD，避免被启发式误判
+KNOWN_GTLDS = {
+    "google", "gstatic", "googleusercontent", "youtube", "blogspot", "android",
+    "chrome", "app", "dev", "cloud", "digital", "network", "systems", "solutions",
+    "agency", "studio", "expert", "center", "click", "email", "cloud", "page",
+}
+
 def _is_malformed_host(host):
-    """判断域名是否畸形（疑似 DNS 污染 / 劫持注入的假域名）。"""
+    """判断域名是否畸形（DNS 污染 / 劫持注入的假域名）。
+    采用保守策略：只拦截明确可疑的，合法域名（含品牌 gTLD）一律放行，
+    避免误伤 about.google / gstatic 等导致 502。"""
     if not host:
         return True
     host = host.lower().rstrip(".")
-    if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", host):  # 纯 IP 视为正常
+    if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", host):  # 纯 IP
         return False
     parts = host.split(".")
     if len(parts) < 2:
         return True
-    return parts[-1] not in COMMON_TLDS
+    tld = parts[-1]
+    if tld in COMMON_TLDS or tld in KNOWN_GTLDS:
+        return False
+    # 合法 TLD：2-24 位纯字母，或是常用品牌 gTLD
+    if re.fullmatch(r"[a-z]{2,24}", tld):
+        return False
+    # 其余（含数字、过长、乱码）判为可疑
+    return True
 
 
 def friendly_error_page(title, lines):

@@ -29,6 +29,8 @@ class _BrowserPageState extends State<BrowserPage> {
   bool _canGoBack = false;
   bool _canGoForward = false;
   DateTime? _lastErrorToast;
+  bool _pageLoadedOk = false;   // 主文档是否成功加载完成
+  DateTime? _navStartedAt;      // 本次导航开始时间
 
   @override
   void initState() {
@@ -43,28 +45,44 @@ class _BrowserPageState extends State<BrowserPage> {
           'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1')
       ..setNavigationDelegate(NavigationDelegate(
         onPageStarted: (url) {
+          _pageLoadedOk = false;
+          _navStartedAt = DateTime.now();
           _setLoading(true);
         },
         onPageFinished: (url) async {
+          // 主文档成功加载完成：之后任何子资源失败都不再算“加载失败”
+          _pageLoadedOk = true;
           _setLoading(false);
           _updateNavButtons();
         },
         onWebResourceError: (e) {
           _setLoading(false);
-          // 资源错误防抖：页面里几十个资源失败时不要每个都弹提示
+          // 只有「主文档」加载失败才提示；页面里的图片/CSS/字体等
+          // 子资源失败（很常见，如 favicon、preload）一律静默忽略，
+          // 避免页面明明显示正常却弹“加载失败”误导用户。
+          final isMainFrame = e.isForMainFrame ?? false;
+          // 兜底：某些 WebView 主文档失败时 isForMainFrame 为 false，
+          // 用错误 URL 是否等于当前主文档地址再判断一次
+          final errUrl = e.url ?? '';
+          final isMainDoc = isMainFrame ||
+              (_navStartedAt != null && errUrl.isNotEmpty && errUrl == _currentUrl);
+          if (_pageLoadedOk || !isMainDoc) return;
+
+          // 主文档失败：8 秒防抖，避免连续弹窗
           final now = DateTime.now();
-          if (_lastErrorToast == null ||
-              now.difference(_lastErrorToast!).inSeconds > 8) {
-            _lastErrorToast = now;
-            if (mounted) {
-              final isServer = widget.config.netMode == NetMode.server;
-              final hint = isServer
-                  ? '加载失败：请确认服务器已更新到新版，或检查网络连接'
-                  : '加载失败：${e.description}';
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(hint), duration: const Duration(seconds: 4)),
-              );
-            }
+          if (_lastErrorToast != null &&
+              now.difference(_lastErrorToast!).inSeconds < 8) {
+            return;
+          }
+          _lastErrorToast = now;
+          if (mounted) {
+            final isServer = widget.config.netMode == NetMode.server;
+            final hint = isServer
+                ? '无法连接服务器：请检查 IP、端口、token 是否正确，或服务器是否在线'
+                : '网页加载失败：${e.description}';
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(hint), duration: const Duration(seconds: 4)),
+            );
           }
         },
       ));
