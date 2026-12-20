@@ -16,12 +16,17 @@ class TasksPage extends StatefulWidget {
   final String? initialUrl;
   final String? initialKind;
 
+  /// 当前是否正显示任务页。放在 IndexedStack 里时，非激活状态不轮询，
+  /// 避免用户在浏览页时后台每 3 秒打服务器、失败还弹全局提示。
+  final bool active;
+
   const TasksPage({
     super.key,
     required this.config,
     required this.api,
     this.initialUrl,
     this.initialKind,
+    this.active = false,
   });
 
   @override
@@ -43,7 +48,28 @@ class _TasksPageState extends State<TasksPage> {
     super.initState();
     if (widget.initialUrl != null) _url.text = widget.initialUrl!;
     if (widget.initialKind != null) _kind = widget.initialKind!;
-    _refresh();
+    if (widget.active) {
+      _refresh(silent: true);
+      _startPoll();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant TasksPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active != oldWidget.active) {
+      if (widget.active) {
+        _refresh(silent: true);
+        _startPoll();
+      } else {
+        _poll?.cancel();
+        _poll = null;
+      }
+    }
+  }
+
+  void _startPoll() {
+    _poll?.cancel();
     _poll = Timer.periodic(const Duration(seconds: 3), (_) => _refresh(silent: true));
   }
 

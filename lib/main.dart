@@ -65,6 +65,7 @@ class _FruverAppState extends State<FruverApp> {
               api: _api,
               initialUrl: _pendingUrl,
               initialKind: _pendingKind,
+              active: _tab == 1,
             ),
             SettingsPage(config: widget.config, api: _api),
           ],

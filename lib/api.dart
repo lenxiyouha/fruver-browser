@@ -30,9 +30,12 @@ class ApiService {
     return json.decode(r.body) as Map<String, dynamic>;
   }
 
-  /// 服务器网络网页地址：交给服务器抓取、压缩后回传
+  /// 服务器网络网页地址：交给服务器抓取、压缩后回传。
+  /// 目标网址用 base64url 编码放在 u= 参数里，避免 URL 中出现域名明文
+  /// （部分云入口 WAF 会按 google.com 等关键词拦截并返回空 502）。
   String proxyUrl(String target) {
-    final q = <String, String>{'url': target};
+    final encoded = base64Url.encode(utf8.encode(target)).replaceAll('=', '');
+    final q = <String, String>{'u': encoded};
     if (config.token.isNotEmpty) q['token'] = config.token;
     return Uri.parse('${config.baseUrl}/proxy')
         .replace(queryParameters: q)

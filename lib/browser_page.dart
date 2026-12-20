@@ -31,6 +31,8 @@ class _BrowserPageState extends State<BrowserPage> {
   DateTime? _lastErrorToast;
   bool _pageLoadedOk = false;   // 主文档是否成功加载完成
   DateTime? _navStartedAt;      // 本次导航开始时间
+  String _lastRequestUrl = '';  // 最近一次真正交给 WebView 加载的地址
+  int _retryCount = 0;          // 主文档失败自动重试次数（最多 1 次）
 
   @override
   void initState() {
@@ -52,6 +54,7 @@ class _BrowserPageState extends State<BrowserPage> {
         onPageFinished: (url) async {
           // 主文档成功加载完成：之后任何子资源失败都不再算“加载失败”
           _pageLoadedOk = true;
+          _retryCount = 0;
           _setLoading(false);
           _updateNavButtons();
         },
@@ -70,8 +73,24 @@ class _BrowserPageState extends State<BrowserPage> {
           // 用错误 URL 是否等于当前主文档地址再判断一次
           final errUrl = e.url ?? '';
           final isMainDoc = isMainFrame ||
-              (_navStartedAt != null && errUrl.isNotEmpty && errUrl == _currentUrl);
+              (_navStartedAt != null &&
+                  errUrl.isNotEmpty &&
+                  (errUrl == _lastRequestUrl || errUrl == _currentUrl));
           if (_pageLoadedOk || !isMainDoc) return;
+
+          // 偶发的连接重置 / 抖动：主文档失败先自动重试一次，避免白屏。
+          if (_retryCount < 1) {
+            _retryCount++;
+            Future.delayed(const Duration(milliseconds: 800), () {
+              if (mounted) {
+                _setLoading(true);
+                _controller.loadRequest(Uri.parse(_lastRequestUrl.isNotEmpty
+                    ? _lastRequestUrl
+                    : _resolve(_currentUrl)));
+              }
+            });
+            return;
+          }
 
           // 主文档失败：8 秒防抖，避免连续弹窗
           final now = DateTime.now();
@@ -131,7 +150,8 @@ class _BrowserPageState extends State<BrowserPage> {
     if (!normalized.contains('://')) normalized = 'https://$normalized';
     _currentUrl = normalized;
     _addr.text = normalized;
-    _controller.loadRequest(Uri.parse(_resolve(normalized)));
+    _lastRequestUrl = _resolve(normalized);
+    _controller.loadRequest(Uri.parse(_lastRequestUrl));
   }
 
   void _navigate() {
@@ -226,7 +246,7 @@ class _BrowserPageState extends State<BrowserPage> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        '经服务器 ${widget.config.serverHost} 渲染（图片/CSS 已内联，省流量）',
+                        '经服务器 ${widget.config.serverHost} 渲染（资源由服务器代理，省流量）',
                         style: TextStyle(fontSize: 12, color: Colors.green.shade700),
                       ),
                     ),
@@ -240,7 +260,7 @@ class _BrowserPageState extends State<BrowserPage> {
                   if (isServer)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 4),
-                      child: Text('服务器正在渲染页面（含图片），请稍候…',
+                      child: Text('服务器正在渲染页面，请稍候…',
                           style: TextStyle(fontSize: 11, color: Colors.grey)),
                     ),
                 ],

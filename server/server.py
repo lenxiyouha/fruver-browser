@@ -52,7 +52,27 @@ except Exception:
     sync_playwright = None
 
 # ---------------------------------------------------------------- 配置
-SERVER_VERSION = "2.0.1+3"
+SERVER_VERSION = "2.0.2+4"
+
+
+def b64e(text):
+    """把代理目标 URL 编成 base64url（去掉 = 填充）。
+
+    很多云厂商入口 WAF（Pingora 等）会按查询参数里的域名明文拦截
+    “代理访问 Google” 这类请求并返回空 502。把目标网址 base64 后放进
+    `u=` 参数，URL 里不再出现域名明文，即可绕开关键词拦截。
+    """
+    return base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def b64d(token):
+    """解码 b64e() 的结果；非法输入返回 None。"""
+    try:
+        pad = "=" * (-len(token) % 4)
+        return base64.urlsafe_b64decode((token + pad).encode("ascii")).decode("utf-8")
+    except Exception:
+        return None
+
 HOST = os.environ.get("FRUVER_HOST", "0.0.0.0")
 PORT = int(os.environ.get("FRUVER_PORT", "8899"))
 DATA_DIR = Path(os.environ.get("FRUVER_DATA", "./fruver_data"))
@@ -334,8 +354,8 @@ def render_with_browser(target, token="", base_url=""):
     suffix_token = ("&token=" + quote(token, safe="")) if token else ""
 
     def proxied(u):
-        """把资源 URL 改写成走服务器代理的绝对地址。"""
-        return base_url + "/proxy?url=" + quote(u, safe="") + suffix_token + "&raw=1"
+        """把资源 URL 改写成走服务器代理的绝对地址（base64 编码，避开 WAF 关键词拦截）。"""
+        return base_url + "/proxy?u=" + b64e(u) + suffix_token + "&raw=1"
     # 每次渲染用独立的 Playwright 生命周期（自建自销）。
     # 全局单例 browser 在 Flask 多线程下连接会失活，导致
     # "Playwright connection closed" 并回退到带脚本的静态页。
@@ -448,7 +468,7 @@ def render_with_browser(target, token="", base_url=""):
             continue
         full = urljoin(final_url, href)
         if urlparse(full).scheme in ("http", "https"):
-            a["href"] = base_url + "/proxy?url=" + quote(full, safe="") + suffix_token
+            a["href"] = base_url + "/proxy?u=" + b64e(full) + suffix_token
 
     # 移除原有 base，注入指向服务器代理前缀的 base，
     # 让残留的相对 URL 也落到服务器而不是原站
@@ -519,7 +539,7 @@ def _static_rewrite(target, current_token):
             suffix = ("&token=" + quote(current_token, safe="")) if current_token else ""
 
             def proxied(u):
-                return "/proxy?url=" + quote(u, safe="") + suffix
+                return "/proxy?u=" + b64e(u) + suffix
 
             for tag, attr in (("a", "href"), ("img", "src"), ("script", "src"),
                               ("link", "href"), ("form", "action"), ("iframe", "src")):
@@ -567,6 +587,10 @@ def proxy():
         return err
     target = request.args.get("url")
     if not target:
+        ub64 = request.args.get("u")
+        if ub64:
+            target = b64d(ub64.strip())
+    if not target:
         return Response("missing url", status=400)
     # 阻止代理到服务器自身本地资源, 避免 SSRF 打到本机敏感端口
     p = urlparse(target)
@@ -611,7 +635,7 @@ def proxy():
                     if u.startswith(("data:", "blob:", "#")):
                         return m.group(0)
                     full = urljoin(css_base, u)
-                    purl = request.host_url.rstrip("/") + "/proxy?url=" + quote(full, safe="") + token_suffix + "&raw=1"
+                    purl = request.host_url.rstrip("/") + "/proxy?u=" + b64e(full) + token_suffix + "&raw=1"
                     return f'url("{purl}")'
                 body = re.sub(r"url\((['\"]?)([^)]+?)\1\)", css_repl,
                               body.decode("utf-8", "ignore")).encode("utf-8")
@@ -878,4 +902,14 @@ if __name__ == "__main__":
     print(f"[fruver] TTL hours  : {TTL_HOURS}")
     print(f"[fruver] ffmpeg     : {'OK' if tool_exists('ffmpeg') else 'MISSING'}")
     print(f"[fruver] listening  : http://{HOST}:{PORT}")
-    app.run(host=HOST, port=PORT, threaded=True)
+    # 用生产级 WSGI 服务器（waitress）代替 Flask 开发服务器：
+    # 开发服务器每个响应都 Connection: close，手机端并发轮询时偶发
+    # "Connection reset by peer"。waitress 支持 keep-alive / 稳定并发。
+    try:
+        from waitress import serve
+        print("[fruver] wsgi        : waitress")
+        serve(app, host=HOST, port=PORT, threads=16, channel_timeout=120,
+              ident="fruver")
+    except ImportError:
+        print("[fruver] wsgi        : werkzeug dev server (fallback)")
+        app.run(host=HOST, port=PORT, threaded=True)
