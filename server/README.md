@@ -7,11 +7,29 @@ fruver browser 的服务器端中转服务。手机通过 App 输入本机 IP �
 ```bash
 # Debian / Ubuntu
 sudo apt update
-sudo apt install -y python3 python3-pip ffmpeg
-pip3 install -r requirements.txt
+sudo apt install -y python3 python3-pip python3-venv ffmpeg
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/playwright install chromium
 ```
 
 > `ffmpeg` 用于视频转码，必须安装。YouTube 等站点依赖 `yt-dlp`（已在 requirements 中）。
+> `playwright + chromium` 用于**真实浏览器渲染网页**（解决图片/CSS/UI 问题），强烈建议安装；未安装时会自动回退到静态重写模式。
+
+## 网页渲染模式（v2）
+
+服务器网络模式默认用真实无头浏览器渲染页面，把图片/CSS **内联成 data URI** 后回传，
+因此图片一定能显示、JS 已执行、UI 完整，且手机端零二次请求、省流量。
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `FRUVER_RENDER` | `1` | 设为 `0` 关闭渲染，回退静态重写 |
+| `FRUVER_RENDER_WAIT_MS` | `2500` | 渲染后额外等待毫秒数（慢站点可调大） |
+| `FRUVER_RENDER_MAX_BYTES` | `12582912` | 渲染页大小上限 |
+
+> 注意：若用 systemd 部署，需在 service 里加
+> `Environment=PLAYWRIGHT_BROWSERS_PATH=<server目录>/.pw-browsers`，
+> 并确保 playwright 浏览器装在同一路径。升级脚本 `update.sh` 会自动处理。
 
 ## 2. 启动
 
