@@ -28,6 +28,7 @@ class _BrowserPageState extends State<BrowserPage> {
   bool _loading = false;
   bool _canGoBack = false;
   bool _canGoForward = false;
+  DateTime? _lastErrorToast;
 
   @override
   void initState() {
@@ -41,17 +42,29 @@ class _BrowserPageState extends State<BrowserPage> {
           'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) '
           'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1')
       ..setNavigationDelegate(NavigationDelegate(
-        onPageStarted: (url) => _setLoading(true),
+        onPageStarted: (url) {
+          _setLoading(true);
+        },
         onPageFinished: (url) async {
           _setLoading(false);
           _updateNavButtons();
         },
         onWebResourceError: (e) {
           _setLoading(false);
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('加载失败: ${e.description}')),
-            );
+          // 资源错误防抖：页面里几十个资源失败时不要每个都弹提示
+          final now = DateTime.now();
+          if (_lastErrorToast == null ||
+              now.difference(_lastErrorToast!).inSeconds > 8) {
+            _lastErrorToast = now;
+            if (mounted) {
+              final isServer = widget.config.netMode == NetMode.server;
+              final hint = isServer
+                  ? '加载失败：请确认服务器已更新到新版，或检查网络连接'
+                  : '加载失败：${e.description}';
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(hint), duration: const Duration(seconds: 4)),
+              );
+            }
           }
         },
       ));
@@ -180,16 +193,32 @@ class _BrowserPageState extends State<BrowserPage> {
             if (isServer)
               Padding(
                 padding: const EdgeInsets.only(top: 6, left: 12, right: 12),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '当前经服务器 ${widget.config.serverHost} 中转（已压缩，省流量）',
-                    style: TextStyle(fontSize: 12, color: Colors.green.shade700),
-                  ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.cloud_done, size: 14, color: Colors.green.shade700),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '经服务器 ${widget.config.serverHost} 渲染（图片/CSS 已内联，省流量）',
+                        style: TextStyle(fontSize: 12, color: Colors.green.shade700),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             if (_loading)
-              const LinearProgressIndicator(minHeight: 2),
+              Column(
+                children: [
+                  const LinearProgressIndicator(minHeight: 2),
+                  if (isServer)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 4),
+                      child: Text('服务器正在渲染页面（含图片），请稍候…',
+                          style: TextStyle(fontSize: 11, color: Colors.grey)),
+                    ),
+                ],
+              ),
             // WebView
             Expanded(child: WebViewWidget(controller: _controller)),
             // 底部工具栏

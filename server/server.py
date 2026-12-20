@@ -28,6 +28,7 @@ import uuid
 import gzip
 import json
 import shutil
+import base64
 import threading
 import subprocess
 import mimetypes
@@ -39,6 +40,14 @@ from urllib.parse import urlparse, urljoin, quote, unquote
 import requests
 from flask import Flask, request, Response, jsonify, send_file, abort
 from bs4 import BeautifulSoup
+
+# Playwright 真实浏览器渲染（可选，未安装时自动回退到静态重写）
+try:
+    from playwright.sync_api import sync_playwright
+    _PLAYWRIGHT_AVAILABLE = True
+except Exception:
+    _PLAYWRIGHT_AVAILABLE = False
+    sync_playwright = None
 
 # ---------------------------------------------------------------- 配置
 HOST = os.environ.get("FRUVER_HOST", "0.0.0.0")
@@ -63,6 +72,18 @@ VIDEO_AUDIO_BITRATE = os.environ.get("FRUVER_AUDIO_BITRATE", "96k")
 # 下载/代理超时与大小限制
 FETCH_TIMEOUT = int(os.environ.get("FRUVER_FETCH_TIMEOUT", "60"))
 MAX_PROXY_BYTES = int(os.environ.get("FRUVER_MAX_PROXY_BYTES", str(40 * 1024 * 1024)))
+
+# 网页渲染模式: 1=用真实浏览器渲染并内联资源(推荐), 0=静态重写回退
+RENDER_ENABLED = os.environ.get("FRUVER_RENDER", "1") != "0" and _PLAYWRIGHT_AVAILABLE
+RENDER_WAIT_MS = int(os.environ.get("FRUVER_RENDER_WAIT_MS", "2500"))  # 页面加载后额外等待
+RENDER_MAX_BYTES = int(os.environ.get("FRUVER_RENDER_MAX_BYTES", str(12 * 1024 * 1024)))
+DESKTOP_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+
+# 渲染用的浏览器进程单例（懒启动）+ 串行锁（避免并发把内存吃满）
+_pw = None
+_browser = None
+_render_lock = threading.Lock()
 
 FILES_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -163,6 +184,181 @@ def human_size(n):
     return f"{n:.1f}TB"
 
 
+# ---------------------------------------------------------------- 真实浏览器渲染引擎
+def _get_browser():
+    """懒启动一个共享的 Chromium 实例（无头）。"""
+    global _pw, _browser
+    if _browser is None:
+        _pw = sync_playwright().start()
+        _browser = _pw.chromium.launch(
+            headless=True,
+            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
+                  "--disable-blink-features=AutomationControlled"],
+        )
+    return _browser
+
+
+def _data_uri(url, referer, timeout=12):
+    """下载一个资源并返回 data URI；失败返回 None。"""
+    try:
+        r = requests.get(
+            url, headers={"User-Agent": DESKTOP_UA, "Referer": referer},
+            timeout=timeout, verify=False,
+        )
+        ct = r.headers.get("Content-Type", "application/octet-stream").split(";")[0].strip()
+        if not ct.startswith("image/") and not ct.startswith("font/"):
+            return None
+        if len(r.content) > 4 * 1024 * 1024:  # 单资源上限 4MB
+            return None
+        return f"data:{ct};base64,{base64.b64encode(r.content).decode('ascii')}"
+    except Exception:
+        return None
+
+
+def render_with_browser(target):
+    """
+    用真实浏览器渲染目标网页，返回一个自包含 HTML：
+      - 远程图片内联为 data URI
+      - CSS 内联（其中的 url() 图片也内联）
+      - 移除 script / CSP / form action，避免手机端二次请求源站
+    返回 (html_bytes, final_url)。任何异常向上抛，由调用方回退。
+    """
+    browser = _get_browser()
+    ctx = browser.new_context(
+        user_agent=DESKTOP_UA,
+        viewport={"width": 1280, "height": 900},
+        locale="zh-CN",
+    )
+    try:
+        page = ctx.new_page()
+        page.goto(target, wait_until="domcontentloaded", timeout=FETCH_TIMEOUT * 1000)
+        # 给 JS 一点时间渲染
+        try:
+            page.wait_for_load_state("networkidle", timeout=RENDER_WAIT_MS)
+        except Exception:
+            pass
+        page.wait_for_timeout(RENDER_WAIT_MS)
+        # 滚动触发懒加载图片
+        try:
+            for _ in range(3):
+                page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+                page.wait_for_timeout(400)
+            page.evaluate("window.scrollTo(0, 0)")
+            page.wait_for_timeout(300)
+        except Exception:
+            pass
+        html = page.content()
+        final_url = page.url
+    finally:
+        ctx.close()
+
+    soup = BeautifulSoup(html, "html.parser")
+
+    # 收集所有远程图片（img src + srcset + source srcset）
+    img_jobs = []
+    for node in soup.find_all("img"):
+        v = node.get("src")
+        if v and not v.startswith(("data:", "blob:", "#", "javascript:")):
+            img_jobs.append((node, "src", urljoin(final_url, v)))
+    for node in soup.find_all(["source", "img"]):
+        ss = node.get("srcset")
+        if ss:
+            # 只保留最大那一档，转成单张 src
+            cands = []
+            for c in ss.split(","):
+                c = c.strip()
+                if not c:
+                    continue
+                parts = c.split()
+                u = parts[0]
+                w = 0
+                if len(parts) > 1 and parts[1].endswith("w"):
+                    try:
+                        w = int(parts[1][:-1])
+                    except Exception:
+                        pass
+                cands.append((w, u))
+            if cands:
+                _, best = max(cands, key=lambda x: x[0])
+                node.attrs.pop("srcset", None)
+                if not node.get("src"):
+                    img_jobs.append((node, "src", urljoin(final_url, best)))
+
+    # 并发下载内联图片
+    def _work(job):
+        node, attr, full = job
+        return (node, attr, _data_uri(full, final_url))
+
+    if img_jobs:
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            for node, attr, d in ex.map(_work, img_jobs):
+                if d:
+                    try:
+                        node[attr] = d
+                    except Exception:
+                        pass
+
+    # CSS 背景图：从 style 属性里抽 url() 并内联
+    for node in soup.find_all(style=True):
+        style = node.get("style", "")
+        def _style_repl(m):
+            u = m.group(2)
+            if u.startswith(("data:", "blob:", "#")):
+                return m.group(0)
+            d = _data_uri(urljoin(final_url, u), final_url)
+            return f'url("{d}")' if d else m.group(0)
+        node["style"] = re.sub(r"url\((['\"]?)([^)]+?)\1\)", _style_repl, style)
+
+    # 内联外部 CSS（<link rel=stylesheet>），并把 CSS 内 url() 也内联
+    def _inline_css(css_text, css_url):
+        def repl(m):
+            u = m.group(2)
+            if u.startswith(("data:", "blob:", "#")):
+                return m.group(0)
+            d = _data_uri(urljoin(css_url, u), css_url)
+            return f'url("{d}")' if d else m.group(0)
+        return re.sub(r"url\((['\"]?)([^)]+?)\1\)", repl, css_text)
+
+    for link in list(soup.find_all("link")):
+        rel = " ".join(link.get("rel") or [])
+        if "stylesheet" in rel and link.get("href"):
+            css_url = urljoin(final_url, link["href"])
+            try:
+                r = requests.get(css_url, headers={"User-Agent": DESKTOP_UA, "Referer": final_url},
+                                 timeout=12, verify=False)
+                if len(r.content) <= 3 * 1024 * 1024:
+                    css = _inline_css(r.text, css_url)
+                    st = soup.new_tag("style")
+                    st.string = css
+                    link.replace_with(st)
+                else:
+                    link.decompose()
+            except Exception:
+                link.decompose()
+
+    # 移除 script / noscript / CSP / 非法跳转，避免手机端二次请求源站
+    for tag in soup.find_all(["script", "noscript", "iframe"]):
+        tag.decompose()
+    for meta in soup.find_all("meta"):
+        if "content-security-policy" in str(meta.get("http-equiv", "")).lower():
+            meta.decompose()
+    for a in soup.find_all("a", href=True):
+        href = a["href"]
+        if href.startswith("#") or href.startswith("javascript:"):
+            a["href"] = "#"
+
+    # 注入 base 标签：让页面内剩余相对链接指向原站（点击由 WebView 处理）
+    if not soup.find("base"):
+        base = soup.new_tag("base", href=final_url)
+        if soup.head:
+            soup.head.insert(0, base)
+
+    out = str(soup).encode("utf-8")
+    if len(out) > RENDER_MAX_BYTES:
+        raise ValueError("rendered page too large")
+    return out, final_url
+
+
 # ---------------------------------------------------------------- 路由: 健康检查
 @app.route("/health")
 def health():
@@ -179,6 +375,66 @@ def health():
 
 # ---------------------------------------------------------------- 路由: 网页代理(服务器网络)
 # 注意: 这是通用明文代理, 建议配合 FRUVER_TOKEN 与内网/防火墙使用。
+def _static_rewrite(target, current_token):
+    """回退方案：静态抓取 + 链接重写（带 token）。"""
+    headers = {
+        "User-Agent": DESKTOP_UA,
+        "Accept-Encoding": "identity",
+    }
+    resp = requests.get(
+        target, headers=headers, timeout=FETCH_TIMEOUT,
+        stream=True, allow_redirects=True, verify=False,
+    )
+    content_type = resp.headers.get("Content-Type", "application/octet-stream")
+    body = resp.content[:MAX_PROXY_BYTES]
+
+    if "text/html" in content_type:
+        try:
+            soup = BeautifulSoup(body, "html.parser")
+            suffix = ("&token=" + quote(current_token, safe="")) if current_token else ""
+
+            def proxied(u):
+                return "/proxy?url=" + quote(u, safe="") + suffix
+
+            for tag, attr in (("a", "href"), ("img", "src"), ("script", "src"),
+                              ("link", "href"), ("form", "action"), ("iframe", "src")):
+                for el in soup.find_all(tag):
+                    val = el.get(attr)
+                    if val and not val.startswith(("#", "javascript:", "data:", "mailto:")):
+                        el[attr] = proxied(urljoin(resp.url, val))
+            for el in soup.find_all(srcset=True):
+                parts = []
+                for cand in el["srcset"].split(","):
+                    cand = cand.strip()
+                    if not cand:
+                        continue
+                    bits = cand.split(None, 1)
+                    if bits[0].startswith("data:"):
+                        continue
+                    absolute = urljoin(resp.url, bits[0])
+                    desc = (" " + bits[1]) if len(bits) > 1 else ""
+                    parts.append(proxied(absolute) + desc)
+                el["srcset"] = ", ".join(parts)
+            body = str(soup).encode("utf-8")
+        except Exception:
+            pass
+    return body, content_type, resp.status_code
+
+
+def _send(body, content_type, status, gzip_ok=True):
+    """统一回传：按需 gzip 压缩。"""
+    accept_encoding = request.headers.get("Accept-Encoding", "")
+    if gzip_ok and "gzip" in accept_encoding:
+        headers_out = {
+            "Content-Type": content_type,
+            "Content-Encoding": "gzip",
+            "Cache-Control": "no-store",
+        }
+        return Response(gzip.compress(body), status=status, headers=headers_out)
+    headers_out = {"Content-Type": content_type, "Cache-Control": "no-store"}
+    return Response(body, status=status, headers=headers_out)
+
+
 @app.route("/proxy")
 def proxy():
     err = require_token()
@@ -191,76 +447,26 @@ def proxy():
     p = urlparse(target)
     if p.scheme not in ("http", "https"):
         return Response("bad scheme", status=400)
+    current_token = request.args.get("token") or request.headers.get("X-Token", "")
+
+    # 优先：真实浏览器渲染 + 资源内联（图片/CSS 内联，UI 完整，版本新）
+    if RENDER_ENABLED and p.scheme in ("http", "https"):
+        try:
+            with _render_lock:
+                body, _ = render_with_browser(target)
+            return _send(body, "text/html; charset=utf-8", 200)
+        except Exception as e:
+            app.logger.warning(f"render failed ({e}), fallback to static rewrite")
+
+    # 回退：静态重写
     try:
-        headers = {
-            "User-Agent": request.headers.get(
-                "User-Agent",
-                "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) "
-                "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1",
-            ),
-            "Accept-Encoding": "identity",
-        }
-        resp = requests.get(
-            target, headers=headers, timeout=FETCH_TIMEOUT,
-            stream=True, allow_redirects=True, verify=False,
-        )
+        body, content_type, status = _static_rewrite(target, current_token)
+        # 非 HTML 资源（图片/JS/CSS 等）直接回传
+        if "text/html" not in content_type:
+            return _send(body, content_type, status)
+        return _send(body, content_type, status)
     except Exception as e:
         return Response(f"fetch error: {e}", status=502)
-
-    content_type = resp.headers.get("Content-Type", "application/octet-stream")
-    body = resp.content[:MAX_PROXY_BYTES]
-
-    # 仅对 HTML 做链接重写, 让页面内的资源/链接继续走本代理
-    if "text/html" in content_type:
-        try:
-            soup = BeautifulSoup(body, "html.parser")
-            # 当前请求的 token 必须透传给重写后的每个资源链接,
-            # 否则子资源(img/script/css...)请求会因缺少 token 被 401 拦截。
-            current_token = request.args.get("token") or request.headers.get("X-Token", "")
-            suffix = ("&token=" + quote(current_token, safe="")) if current_token else ""
-
-            def proxied(u):
-                return "/proxy?url=" + quote(u, safe="") + suffix
-
-            for tag, attr in (("a", "href"), ("img", "src"), ("script", "src"),
-                              ("link", "href"), ("form", "action"), ("iframe", "src")):
-                for el in soup.find_all(tag):
-                    val = el.get(attr)
-                    if val and not val.startswith(("#", "javascript:", "data:", "mailto:")):
-                        absolute = urljoin(resp.url, val)
-                        el[attr] = proxied(absolute)
-            # srcset 里的多档图片同样要重写, 否则浏览器会绕过代理直连源站
-            for el in soup.find_all(srcset=True):
-                parts = []
-                for cand in el["srcset"].split(","):
-                    cand = cand.strip()
-                    if not cand:
-                        continue
-                    bits = cand.split(None, 1)
-                    u = bits[0]
-                    if u.startswith("data:"):
-                        continue
-                    absolute = urljoin(resp.url, u)
-                    desc = (" " + bits[1]) if len(bits) > 1 else ""
-                    parts.append(proxied(absolute) + desc)
-                el["srcset"] = ", ".join(parts)
-            body = str(soup).encode("utf-8")
-        except Exception:
-            pass
-
-    # gzip 压缩回传, 大幅节省手机流量
-    accept_encoding = request.headers.get("Accept-Encoding", "")
-    if "gzip" in accept_encoding:
-        body = gzip.compress(body)
-        headers_out = {
-            "Content-Type": content_type,
-            "Content-Encoding": "gzip",
-            "Cache-Control": "no-store",
-        }
-    else:
-        headers_out = {"Content-Type": content_type, "Cache-Control": "no-store"}
-
-    return Response(body, status=resp.status_code, headers=headers_out)
 
 
 # ---------------------------------------------------------------- 路由: 任务提交
