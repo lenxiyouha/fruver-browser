@@ -8,7 +8,7 @@ import 'api.dart';
 class BrowserPage extends StatefulWidget {
   final AppConfig config;
   final ApiService api;
-  final Future<void> Function(String url, String kind) onDownloadRequest;
+  final void Function(String url, String kind) onDownloadRequest;
 
   const BrowserPage({
     super.key,
