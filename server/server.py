@@ -59,7 +59,7 @@ except Exception:
     sync_playwright = None
 
 # ---------------------------------------------------------------- 配置
-SERVER_VERSION = "2.1.1+5"
+SERVER_VERSION = "2.1.2+5"
 
 
 def b64e(text):
@@ -500,6 +500,33 @@ def render_with_browser(target, token="", base_url=""):
             if parts:
                 node["srcset"] = ", ".join(parts)
 
+    # 视频元素：原生 <video>/<source> 的地址也必须走服务器代理（raw=1 支持 Range），
+    # 否则手机会拿原站地址直连而播不了；iOS 还需要 controls/playsinline 且不能带
+    # crossorigin（代理没有 CORS 头）。JS 播放器注入的 blob: 地址在手机端无效，直接去掉。
+    for v in soup.find_all("video"):
+        v["controls"] = ""
+        v["playsinline"] = ""
+        if "crossorigin" in v.attrs:
+            del v["crossorigin"]
+        for attr in ("src", "poster"):
+            val = v.get(attr)
+            if not val:
+                continue
+            if val.startswith(("data:", "blob:")):
+                if attr == "src":
+                    del v[attr]
+                continue
+            v[attr] = rewrite_url(val, final_url)
+    for src in soup.find_all("source"):
+        if src.find_parent(["video", "audio"]) is None:
+            continue
+        if "crossorigin" in src.attrs:
+            del src["crossorigin"]
+        val = src.get("src") or ""
+        if (val and not val.startswith(("data:", "blob:"))
+                and not val.startswith(base_url + "/proxy?")):
+            src["src"] = rewrite_url(val, final_url)
+
     # style 属性里的 url()
     for node in soup.find_all(style=True):
         style = node.get("style", "")
@@ -638,6 +665,90 @@ def health():
 
 # ---------------------------------------------------------------- 路由: 网页代理(服务器网络)
 # 注意: 这是通用明文代理, 建议配合 FRUVER_TOKEN 与内网/防火墙使用。
+def _raw_range_stream(target, token=""):
+    """raw 子资源里的视频：流式透传并支持 Range。
+
+    iOS WebKit 播放 <video> 必须拿到 206 Partial Content 才能拖动进度；
+    原来的 _static_rewrite 会把整个资源读进内存再回传，视频必然播放失败。
+    上游不支持 Range 时，这里按客户端请求切片后返回 206。
+    """
+    rng = request.headers.get("Range", "")
+    m = re.match(r"bytes=(\d*)-(\d*)", rng)
+    if not m:
+        return None
+    start = int(m.group(1) or 0)
+    end = int(m.group(2)) if m.group(2) else None
+    headers = {
+        "User-Agent": MOBILE_UA,
+        "Accept-Encoding": "identity",
+        "Range": rng,
+        "Accept": request.headers.get("Accept", "*/*"),
+    }
+    ref = request.headers.get("Referer", "")
+    if ref.startswith(("http://", "https://")):
+        headers["Referer"] = ref
+    try:
+        up = requests.get(target, headers=headers, stream=True,
+                          timeout=FETCH_TIMEOUT, verify=False)
+    except Exception as e:
+        return Response("upstream error: " + str(e)[:200], status=502)
+    if up.status_code >= 400:
+        code = up.status_code
+        up.close()
+        return Response("upstream HTTP %d" % code, status=code)
+    ct = up.headers.get("Content-Type", "application/octet-stream")
+    clen = int(up.headers.get("Content-Length", "0") or 0)
+    out_headers = {
+        "Content-Type": ct,
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+    }
+
+    def gen():
+        try:
+            if up.status_code == 206:
+                for chunk in up.iter_content(64 * 1024):
+                    if chunk:
+                        yield chunk
+            else:
+                remaining = start
+                sent = 0
+                limit = (end - start + 1) if end is not None else None
+                for chunk in up.iter_content(64 * 1024):
+                    if not chunk:
+                        continue
+                    if remaining > 0:
+                        skip = min(remaining, len(chunk))
+                        chunk = chunk[skip:]
+                        remaining -= skip
+                        if not chunk:
+                            continue
+                    if limit is not None:
+                        chunk = chunk[:limit - sent]
+                        if not chunk:
+                            break
+                    sent += len(chunk)
+                    yield chunk
+        finally:
+            up.close()
+
+    status = 206
+    if up.status_code == 206:
+        for h in ("Content-Range", "Content-Length"):
+            if h in up.headers:
+                out_headers[h] = up.headers[h]
+    elif clen > 0:
+        max_end = end if end is not None else clen - 1
+        max_end = min(max_end, clen - 1)
+        if max_end >= start:
+            out_headers["Content-Range"] = "bytes %d-%d/%d" % (start, max_end, clen)
+            out_headers["Content-Length"] = str(max_end - start + 1)
+        else:
+            status = 416
+    return Response(gen(), status=status, headers=out_headers)
+
+
 def _static_rewrite(target, current_token):
     """回退方案：静态抓取 + 链接重写（带 token）。逐步跟踪重定向并拦截畸形域名。"""
     headers = {
@@ -711,9 +822,11 @@ def _send(body, content_type, status, gzip_ok=True):
             "Content-Type": content_type,
             "Content-Encoding": "gzip",
             "Cache-Control": "no-store",
+            "Access-Control-Allow-Origin": "*",
         }
         return Response(gzip.compress(body), status=status, headers=headers_out)
-    headers_out = {"Content-Type": content_type, "Cache-Control": "no-store"}
+    headers_out = {"Content-Type": content_type, "Cache-Control": "no-store",
+                   "Access-Control-Allow-Origin": "*"}
     return Response(body, status=status, headers=headers_out)
 
 
@@ -775,6 +888,10 @@ def proxy():
 
     # 回退 / 子资源：静态重写
     try:
+        if is_raw and request.headers.get("Range"):
+            ranged = _raw_range_stream(target, current_token)
+            if ranged is not None:
+                return ranged
         if is_raw:
             hit_raw = _raw_cache_get(target)
             if hit_raw:

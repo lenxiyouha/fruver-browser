@@ -34,6 +34,33 @@ class _FruverAppState extends State<FruverApp> {
     _api = ApiService(widget.config);
   }
 
+  /// 从 VNC 切回时检测到视频：直接提交转码任务并切到任务页等待播放
+  Future<void> _onVideoAutoSubmit(String url) async {
+    if (!mounted) return;
+    setState(() => _tab = 1);
+    if (!widget.config.configured) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请先在「设置」里填写服务器 IP')),
+      );
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('检测到视频页面，服务器正在解析转码，完成后可播放'),
+        duration: Duration(seconds: 4),
+      ),
+    );
+    try {
+      await _api.submitTask(url, 'video');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('自动提交视频任务失败: $e')),
+        );
+      }
+    }
+  }
+
   void _onDownloadRequest(String url, String kind) {
     setState(() {
       _pendingUrl = url;
@@ -59,6 +86,7 @@ class _FruverAppState extends State<FruverApp> {
               config: widget.config,
               api: _api,
               onDownloadRequest: _onDownloadRequest,
+              onVideoAutoSubmit: _onVideoAutoSubmit,
             ),
             TasksPage(
               config: widget.config,

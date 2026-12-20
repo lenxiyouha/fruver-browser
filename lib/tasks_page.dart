@@ -57,6 +57,12 @@ class _TasksPageState extends State<TasksPage> {
   @override
   void didUpdateWidget(covariant TasksPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.initialUrl != null && widget.initialUrl != oldWidget.initialUrl) {
+      _url.text = widget.initialUrl!;
+    }
+    if (widget.initialKind != null && widget.initialKind != oldWidget.initialKind) {
+      _kind = widget.initialKind!;
+    }
     if (widget.active != oldWidget.active) {
       if (widget.active) {
         _refresh(silent: true);

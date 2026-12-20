@@ -11,12 +11,15 @@ class BrowserPage extends StatefulWidget {
   final AppConfig config;
   final ApiService api;
   final void Function(String url, String kind) onDownloadRequest;
+  /// 从 VNC 切回时检测到视频页面：交给 App 自动提交视频解析/转码任务
+  final Future<void> Function(String url) onVideoAutoSubmit;
 
   const BrowserPage({
     super.key,
     required this.config,
     required this.api,
     required this.onDownloadRequest,
+    required this.onVideoAutoSubmit,
   });
 
   @override
@@ -301,6 +304,26 @@ class _BrowserPageState extends State<BrowserPage> {
     _load(text);
   }
 
+  /// 判断是否是视频页面/视频直链（VNC 切回时自动解析转码用）
+  bool _looksLikeVideo(String raw) {
+    final u = Uri.tryParse(raw.trim());
+    if (u == null) return false;
+    final host = u.host.toLowerCase();
+    final path = u.path.toLowerCase();
+    if (RegExp(r'\.(mp4|m4v|webm|mkv|mov|avi|flv|wmv|m3u8)$').hasMatch(path)) {
+      return true;
+    }
+    const videoHosts = <String>[
+      'youtube.com', 'youtu.be', 'bilibili.com', 'b23.tv', 'douyin.com',
+      'tiktok.com', 'vimeo.com', 'twitter.com', 'x.com', 'weibo.com',
+      'iqiyi.com', 'youku.com', 'mgtv.com', 'sohu.com', 'kuaishou.com',
+    ];
+    for (final h in videoHosts) {
+      if (host == h || host.endsWith('.$h')) return true;
+    }
+    return false;
+  }
+
   Future<void> _switchMode(NetMode mode) async {
     if (mode == widget.config.netMode) return;
     final prev = widget.config.netMode;
@@ -322,6 +345,11 @@ class _BrowserPageState extends State<BrowserPage> {
     if (prev == NetMode.vnc) {
       // 从 VNC 切回：先向服务器读取远程浏览器当前网页，再用所选模式加载同一页
       await _syncRemoteUrl();
+      // 纯静态渲染没有 JS，YouTube/B 站等视频页在服务器网络模式下无法播放；
+      // 自动把当前视频交给服务器解析并转码，完成后在 App 本地播放器播放。
+      if (_looksLikeVideo(_currentUrl)) {
+        await widget.onVideoAutoSubmit(_currentUrl);
+      }
     }
     if (!mounted) return;
     setState(() => _loading = false);
