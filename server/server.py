@@ -78,7 +78,7 @@ MAX_PROXY_BYTES = int(os.environ.get("FRUVER_MAX_PROXY_BYTES", str(40 * 1024 * 1
 
 # 网页渲染模式: 1=用真实浏览器渲染并内联资源(推荐), 0=静态重写回退
 RENDER_ENABLED = os.environ.get("FRUVER_RENDER", "1") != "0" and _PLAYWRIGHT_AVAILABLE
-RENDER_WAIT_MS = int(os.environ.get("FRUVER_RENDER_WAIT_MS", "2500"))  # 页面加载后额外等待
+RENDER_WAIT_MS = int(os.environ.get("FRUVER_RENDER_WAIT_MS", "1200"))  # 页面加载后额外等待（越短越快）
 RENDER_MAX_BYTES = int(os.environ.get("FRUVER_RENDER_MAX_BYTES", str(12 * 1024 * 1024)))
 DESKTOP_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
@@ -252,7 +252,7 @@ def _get_browser():
     return _browser
 
 
-def _data_uri(url, referer, timeout=12):
+def _data_uri(url, referer, timeout=8):
     """下载一个资源并返回 data URI；失败返回 None。"""
     try:
         r = requests.get(
@@ -303,13 +303,12 @@ def render_with_browser(target):
                 except Exception:
                     pass
                 page.wait_for_timeout(RENDER_WAIT_MS)
-                # 滚动触发懒加载图片
+                # 滚动触发懒加载图片（1 次即可，减少等待）
                 try:
-                    for _ in range(3):
-                        page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-                        page.wait_for_timeout(400)
+                    page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+                    page.wait_for_timeout(250)
                     page.evaluate("window.scrollTo(0, 0)")
-                    page.wait_for_timeout(300)
+                    page.wait_for_timeout(150)
                 except Exception:
                     pass
                 html = page.content()
@@ -359,7 +358,7 @@ def render_with_browser(target):
         return (node, attr, _data_uri(full, final_url))
 
     if img_jobs:
-        with ThreadPoolExecutor(max_workers=10) as ex:
+        with ThreadPoolExecutor(max_workers=16) as ex:
             for node, attr, d in ex.map(_work, img_jobs):
                 if d:
                     try:
