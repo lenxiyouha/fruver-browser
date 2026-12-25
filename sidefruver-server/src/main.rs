@@ -5,10 +5,10 @@
 //! - 统一 token 鉴权（可选）
 use axum::{
     body::{to_bytes, Body, Bytes},
-    extract::{Path, Query, State},
-    http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode, Uri},
+    extract::State,
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{any, get, post},
     Json, Router,
 };
 use futures_util::StreamExt;
@@ -90,12 +90,11 @@ async fn main() {
         .route("/source.json", get(source_json))
         .route("/api/livecontainer/refresh", post(refresh_live))
         .route("/live/LiveContainer.ipa", get(download_live))
-        .route("/anisette", get(anisette_proxy))
-        .route("/anisette/", get(anisette_proxy))
-        .route("/anisette/v3/client_info", get(anisette_proxy))
-        .route("/anisette/v3/get_headers", post(anisette_proxy))
-        .route("/anisette/{*rest}", get(anisette_proxy))
-        .route("/anisette/{*rest}", post(anisette_proxy))
+        .route("/anisette", any(anisette_proxy))
+        .route("/anisette/", any(anisette_proxy))
+        .route("/anisette/v3/client_info", any(anisette_proxy))
+        .route("/anisette/v3/get_headers", any(anisette_proxy))
+        .route("/anisette/v3/provisioning_session", any(anisette_proxy))
         .with_state(state);
 
     let addr = format!("0.0.0.0:{port}");

@@ -1,0 +1,8 @@
+/workspace/fruver_browser/sidefruver-server/target/release/build/shlex/22b28c24c4c2a4be/out/shlex-22b28c24c4c2a4be.d: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/shlex-2.0.1/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/shlex-2.0.1/src/bytes.rs
+
+/workspace/fruver_browser/sidefruver-server/target/release/build/shlex/22b28c24c4c2a4be/out/libshlex-22b28c24c4c2a4be.rlib: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/shlex-2.0.1/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/shlex-2.0.1/src/bytes.rs
+
+/workspace/fruver_browser/sidefruver-server/target/release/build/shlex/22b28c24c4c2a4be/out/libshlex-22b28c24c4c2a4be.rmeta: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/shlex-2.0.1/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/shlex-2.0.1/src/bytes.rs
+
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/shlex-2.0.1/src/lib.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/shlex-2.0.1/src/bytes.rs:
