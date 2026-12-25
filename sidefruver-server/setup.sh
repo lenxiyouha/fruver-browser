@@ -9,7 +9,7 @@ BACKEND="${2:-windows}"
 PUBLIC_BASE="${3:-http://$(curl -s -m 6 ifconfig.me || echo 127.0.0.1):8898}"
 PORT=8898
 REPO="lenxiyouha/fruver-browser"
-RELEASE_TAG="sidefruver-v1.0.0"
+RELEASE_TAG="sidefruver-v1.0.1"
 
 echo "==> SideFruver 一键部署"
 echo "    token=$TOKEN  backend=$BACKEND  public=$PUBLIC_BASE  port=$PORT"

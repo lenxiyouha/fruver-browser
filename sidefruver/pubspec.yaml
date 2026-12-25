@@ -1,7 +1,7 @@
 name: sidefruver
 description: SideFruver - 自建 Rust Anisette Apple ID 服务器 + LiveContainer 一键安装（MD3 Expressive 风格）。
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
