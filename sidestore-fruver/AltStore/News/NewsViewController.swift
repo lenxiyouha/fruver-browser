@@ -85,6 +85,7 @@ class NewsViewController: UICollectionViewController
         NotificationCenter.default.addObserver(self, selector: #selector(NewsViewController.handleDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         
         self.collectionView.backgroundColor = .altBackground
+        self.navigationItem.title = NSLocalizedString("News", comment: "")
         
         self.prototypeCell = NewsCollectionViewCell.instantiate(with: NewsCollectionViewCell.nib)
         self.prototypeCell.contentView.translatesAutoresizingMaskIntoConstraints = false

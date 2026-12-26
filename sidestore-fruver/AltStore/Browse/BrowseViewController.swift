@@ -78,6 +78,7 @@ class BrowseViewController: UICollectionViewController
         
         self.collectionView.backgroundColor = .altBackground
         self.collectionView.alwaysBounceVertical = true
+        self.navigationItem.title = NSLocalizedString("Browse", comment: "")
         
         self.dataSource.searchableKeyPaths = [#keyPath(StoreApp.name),
                                                #keyPath(StoreApp.subtitle),

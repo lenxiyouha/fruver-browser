@@ -97,6 +97,7 @@ class MyAppsViewController: UICollectionViewController
         // Side Loader 定制：使用全局主题背景（极光渐变 / 自定义背景图）
         self.collectionView.backgroundColor = .altBackground
         self.view.backgroundColor = .altBackground
+        self.navigationItem.title = NSLocalizedString("My Apps", comment: "")
         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.handleDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         
         // Allows us to intercept delegate callbacks.

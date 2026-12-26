@@ -1067,7 +1067,8 @@ extension SettingsViewController
 
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath)
     {
-        // Side Loader：为设置项添加图标
+        // Side Loader：设置项中文化 + 添加图标
+        self.localizeStaticLabels(in: cell)
         self.decorateWithSideLoaderIcon(cell, at: indexPath)
         if Section.allCases[indexPath.section] == .account {
             if indexPath.row == 2, let insetCell = cell as? InsetGroupTableViewCell {
@@ -1296,6 +1297,21 @@ extension SettingsViewController
             {
             case .developerOptions: return "hammer.circle.fill"
             case .experimentalFeatures: return "flask.fill"
+            }
+        }
+    }
+
+    private func localizeStaticLabels(in cell: UITableViewCell)
+    {
+        var labels = cell.contentView.subviews.compactMap { $0 as? UILabel }
+        if let textLabel = cell.textLabel {
+            labels.append(textLabel)
+        }
+        for label in labels {
+            guard let text = label.text, !text.isEmpty else { continue }
+            let localized = NSLocalizedString(text, comment: "")
+            if localized != text {
+                label.text = localized
             }
         }
     }
