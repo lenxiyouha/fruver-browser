@@ -23,16 +23,16 @@ use serde_json::json;
 use std::{collections::HashMap, env, fs, path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::RwLock;
 
-const VERSION: &str = "1.1.0";
+const VERSION: &str = "1.2.0";
 const DEFAULT_PORT: u16 = 8898;
 const ANISETTE_UPSTREAM: &str = "http://127.0.0.1:6969";
 const LIVE_DIR: &str = "/opt/sidefruver/live";
 const LIVE_IPA: &str = "/opt/sidefruver/live/LiveContainer.ipa";
 const SELF_IPA: &str = "/opt/sidefruver/live/SideFruver.ipa";
-const SELF_VERSION: &str = "1.1.0";
+const SELF_VERSION: &str = "1.1.1";
 const SELF_BUNDLE_ID: &str = "com.SideStore.SideStore";
 // 默认拉取内置 SideStore 的合包（自带 7 天续签引擎），可用 SIDEFRUVER_LC_URL 覆盖
-const LIVE_SOURCE_URL: &str = "https://github.com/lenxiyouha/fruver-browser/releases/download/sidefruver-lc-v1.1.0/LiveContainer%2BSideFruver.ipa";
+const LIVE_SOURCE_URL: &str = "https://github.com/lenxiyouha/fruver-browser/releases/download/sidefruver-lc-v1.1.1/LiveContainer%2BSideFruver.ipa";
 const CONFIG_DIR: &str = "/opt/sidefruver/config";
 const CONFIG_FILE: &str = "/opt/sidefruver/config/config.json";
 
@@ -153,26 +153,38 @@ async fn main() {
     }
 
     let app = Router::new()
+        // ---------- 根路径（兼容旧客户端，保持不动） ----------
+        .route("/", get(index_page))
         .route("/health", get(health))
         .route("/servers.json", get(servers_json))
         .route("/source.json", get(source_json))
         .route("/default-sources", get(default_sources_json))
-        .route("/api/livecontainer/refresh", post(refresh_live))
         .route("/live/LiveContainer.ipa", get(download_live))
         .route("/live/SideFruver.ipa", get(download_self))
-        .route("/anisette", any(anisette_proxy))
-        .route("/anisette/", any(anisette_proxy))
-        .route("/anisette/v3/client_info", any(anisette_proxy))
-        .route("/anisette/v3/get_headers", any(anisette_proxy))
-        .route("/anisette/v3/provisioning_session", any(anisette_ws))
-        // 配置文件上传 / 管理
         .route("/admin", get(admin_page))
         .route("/config", get(admin_page))
+        .route("/api/livecontainer/refresh", post(refresh_live))
         .route(
             "/api/config",
             get(api_config_get).post(api_config_upload).delete(api_config_reset),
         )
         .route("/api/config/upload", post(api_config_upload))
+        // Anisette：直接 /v3/*（isideload 等标准客户端只认根路径）、/anisette/*（旧配置）
+        .route("/anisette", any(anisette_any))
+        .route("/anisette/*path", any(anisette_any))
+        .route("/v3/*path", any(anisette_any))
+        // ---------- /api 前缀（indexd.top/api，同时兼容反向代理保留或剥离前缀） ----------
+        .route("/api", get(index_page))
+        .route("/api/health", get(health))
+        .route("/api/servers.json", get(servers_json))
+        .route("/api/source.json", get(source_json))
+        .route("/api/default-sources", get(default_sources_json))
+        .route("/api/live/LiveContainer.ipa", get(download_live))
+        .route("/api/live/SideFruver.ipa", get(download_self))
+        .route("/api/admin", get(admin_page))
+        .route("/api/anisette", any(anisette_any))
+        .route("/api/anisette/*path", any(anisette_any))
+        .route("/api/v3/*path", any(anisette_any))
         .with_state(state);
 
     let addr = format!("{bind_host}:{port}");
@@ -209,7 +221,7 @@ async fn servers_json(State(state): State<AppState>, uri: Uri, headers: HeaderMa
         return unauthorized();
     }
     let cfg = state.config.read().await.clone();
-    let servers = resolve_servers(&state, &cfg);
+    let servers = resolve_servers(&state, &cfg, &headers, &uri);
     let body = json!({ "servers": servers });
     (
         StatusCode::OK,
@@ -231,10 +243,82 @@ fn effective_base(state: &AppState, cfg: &Option<UserConfig>) -> String {
         .to_string()
 }
 
-fn resolve_servers(state: &AppState, cfg: &Option<UserConfig>) -> Vec<ServerEntry> {
+/// 由请求推导对外访问地址（域名 + 可能的 /api 前缀）
+/// 优先级：上传配置里的 public_base > 请求 Host/X-Forwarded-* > 启动参数默认地址
+fn request_origin(headers: &HeaderMap, uri: &Uri) -> Option<String> {
+    let host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get(header::HOST))
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())?;
+
+    let proto = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| s == "http" || s == "https")
+        .unwrap_or_else(|| "http".into());
+
+    let mut prefix = headers
+        .get("x-forwarded-prefix")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(|s| s.trim().to_string())
+        .filter(|s| {
+            s.starts_with('/')
+                && s.len() <= 64
+                && !s.contains("//")
+                && !s.contains('?')
+                && !s.contains('#')
+                && !s.contains(' ')
+        })
+        .unwrap_or_default();
+    if prefix == "/" {
+        prefix.clear();
+    }
+    while prefix.ends_with('/') {
+        prefix.pop();
+    }
+    if prefix.is_empty() {
+        let p = uri.path();
+        if p == "/api" || p.starts_with("/api/") {
+            prefix = "/api".into();
+        }
+    }
+    Some(format!("{proto}://{host}{prefix}"))
+}
+
+fn effective_base_req(
+    state: &AppState,
+    cfg: &Option<UserConfig>,
+    headers: &HeaderMap,
+    uri: &Uri,
+) -> String {
+    if let Some(pb) = cfg
+        .as_ref()
+        .and_then(|c| c.public_base.clone())
+        .filter(|s| !s.trim().is_empty())
+    {
+        return pb.trim_end_matches('/').to_string();
+    }
+    request_origin(headers, uri)
+        .unwrap_or_else(|| state.public_base.clone())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+fn resolve_servers(
+    state: &AppState,
+    cfg: &Option<UserConfig>,
+    headers: &HeaderMap,
+    uri: &Uri,
+) -> Vec<ServerEntry> {
     if let Some(list) = cfg.as_ref().and_then(|c| c.servers.clone()) {
         if !list.is_empty() {
-            let base = effective_base(state, cfg);
+            let base = effective_base_req(state, cfg, headers, uri);
             return list
                 .into_iter()
                 .map(|mut s| {
@@ -249,12 +333,25 @@ fn resolve_servers(state: &AppState, cfg: &Option<UserConfig>) -> Vec<ServerEntr
                 .collect();
         }
     }
-    let base = effective_base(state, cfg);
+    let base = effective_base_req(state, cfg, headers, uri);
     vec![ServerEntry {
         name: "Side Loader 自建 Anisette".into(),
         address: format!("{base}/anisette"),
         kind: Some(2),
     }]
+}
+
+async fn index_page() -> Response {
+    Json(json!({
+        "ok": true,
+        "service": "Side Loader",
+        "version": VERSION,
+        "source": "/api/source.json",
+        "servers": "/api/servers.json",
+        "health": "/api/health",
+        "admin": "/api/admin",
+    }))
+    .into_response()
 }
 
 async fn health(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
@@ -282,7 +379,7 @@ async fn health(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> 
         "backend": state.backend,
         "mode": if state.local_mode { "local" } else { "public" },
         "bind": format!("{}:{}", state.bind_host, env::var("SIDEFRUVER_PORT").ok().and_then(|v| v.parse::<u16>().ok()).unwrap_or(DEFAULT_PORT)),
-        "publicBase": effective_base(&state, &cfg),
+        "publicBase": effective_base_req(&state, &cfg, &headers, &uri),
         "config": {
             "uploaded": cfg.is_some(),
             "file": config_path(),
@@ -305,7 +402,7 @@ async fn source_json(State(state): State<AppState>, uri: Uri, headers: HeaderMap
     }
     let meta = state.meta.read().await.clone();
     let cfg = state.config.read().await.clone();
-    let base = effective_base(&state, &cfg);
+    let base = effective_base_req(&state, &cfg, &headers, &uri);
     let self_size = tokio::fs::metadata(SELF_IPA).await.map(|m| m.len()).unwrap_or(0);
     let mut apps = vec![json!({
         "name": "Side Loader",
@@ -369,7 +466,7 @@ async fn default_sources_json(State(state): State<AppState>, uri: Uri, headers: 
         return unauthorized();
     }
     let cfg = state.config.read().await.clone();
-    let base = effective_base(&state, &cfg);
+    let base = effective_base_req(&state, &cfg, &headers, &uri);
     let token_query = if state.token.is_empty() {
         String::new()
     } else {
@@ -537,6 +634,44 @@ async fn save_meta(meta: &LiveMeta) {
 /// 透传 Anisette 请求到本机 Rust anisette-server-rs
 /// 注意：SideStore / AltStore 等标准 V3 客户端使用无 query 的 base URL，无法携带自定义 token，
 /// 且 anisette 头不含 Apple ID 凭据，因此本组路由不强制 token 校验。
+/// 把各种前置形式的 Anisette 路径归一化为上游 anisette-server 的路径：
+/// /v3/get_headers、/api/v3/get_headers、/anisette/v3/get_headers、/api/anisette/v3/get_headers
+/// 都映射到 /v3/get_headers
+fn anisette_upstream_path(raw: &str) -> String {
+    let mut p = raw.to_string();
+    if p == "/api" {
+        p = "/".into();
+    } else if p.starts_with("/api/") {
+        p = p[4..].to_string();
+    }
+    if p == "/anisette" || p == "/anisette/" {
+        p = "/".into();
+    } else if let Some(rest) = p.strip_prefix("/anisette/") {
+        p = format!("/{rest}");
+    }
+    if p.is_empty() || !p.starts_with('/') {
+        p = "/".into();
+    }
+    p
+}
+
+/// Anisette 统一入口：普通 HTTP 走反向代理，/v3/provisioning_session 且带 Upgrade 时走 WebSocket 转发
+async fn anisette_any(
+    State(state): State<AppState>,
+    ws: Option<WebSocketUpgrade>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if anisette_upstream_path(uri.path()) == "/v3/provisioning_session" {
+        if let Some(ws) = ws {
+            return anisette_ws(State(state), ws, uri).await;
+        }
+    }
+    anisette_proxy(State(state), method, uri, headers, body).await
+}
+
 async fn anisette_proxy(
     State(state): State<AppState>,
     method: Method,
@@ -551,9 +686,8 @@ async fn anisette_proxy(
         }
     }
     qp.entry("backend".into()).or_insert_with(|| state.backend.clone());
-    let path = uri.path().trim_start_matches("/anisette");
-    let path = if path.is_empty() { "/" } else { path };
-    let target = format!("{ANISETTE_UPSTREAM}{path}?{}",
+    let up_path = anisette_upstream_path(uri.path());
+    let target = format!("{ANISETTE_UPSTREAM}{up_path}?{}",
         qp.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&"));
 
     let mut req = state.http.request(method, &target);
@@ -746,7 +880,7 @@ async fn api_config_get(State(state): State<AppState>, uri: Uri, headers: Header
         return unauthorized();
     }
     let cfg = state.config.read().await.clone();
-    let base = effective_base(&state, &cfg);
+    let base = effective_base_req(&state, &cfg, &headers, &uri);
     Json(json!({
         "ok": true,
         "uploaded": cfg.is_some(),
@@ -754,7 +888,7 @@ async fn api_config_get(State(state): State<AppState>, uri: Uri, headers: Header
         "config": cfg,
         "effective": {
             "public_base": base,
-            "servers": resolve_servers(&state, &cfg),
+            "servers": resolve_servers(&state, &cfg, &headers, &uri),
             "mode": if state.local_mode { "local" } else { "public" },
             "bind": state.bind_host,
         },

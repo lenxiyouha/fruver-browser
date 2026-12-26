@@ -1,6 +1,16 @@
-# Side Loader Server v1.1.0
+# Side Loader Server v1.2.0
 
 Rust 编写的 Side Loader 后端：自建 Anisette 反向代理 + SideStore 兼容软件源 + LiveContainer 托管，支持**本地回环模式**与**自行上传配置文件**。
+
+## 域名与 `/api` 路径
+
+服务端路由同时支持三种前缀（老客户端无需任何改动）：
+
+- 根路径：`/health`、`/source.json`、`/servers.json`、`/live/SideFruver.ipa`、`/anisette/v3/*`、`/v3/*`
+- `/api` 前缀：`/api/health`、`/api/source.json`、`/api/servers.json`、`/api/live/SideFruver.ipa`、`/api/anisette/v3/*`、`/api/v3/*`
+- 根路径 `/v3/get_headers`、`/v3/client_info`、`/v3/provisioning_session` 直接兼容 isideload 等只认根路径的标准 Anisette 客户端
+
+`source.json` / `servers.json` 里的绝对地址会按请求的 `Host`（及 `X-Forwarded-Proto` / `X-Forwarded-Prefix`）自动生成：通过 `http://indexd.top/api/source.json` 访问时，返回的 IPA 下载地址与 Anisette 地址都会是 `http://indexd.top/api/...`；通过 `http://85.137.246.102:8898/source.json` 访问则沿用旧地址。若上传配置里显式写了 `public_base`，则以该值为准。
 
 ## 功能
 

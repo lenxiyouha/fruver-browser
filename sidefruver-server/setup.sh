@@ -17,7 +17,7 @@ else
 fi
 PORT=8898
 REPO="lenxiyouha/fruver-browser"
-RELEASE_TAG="sidefruver-server-v1.1.0"
+RELEASE_TAG="sidefruver-server-v1.2.0"
 
 echo "==> Side Loader 一键部署"
 echo "    token=$TOKEN  backend=$BACKEND  public=$PUBLIC_BASE  port=$PORT  mode=$MODE host=$HOST"

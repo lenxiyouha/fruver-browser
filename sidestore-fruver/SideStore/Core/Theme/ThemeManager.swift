@@ -337,13 +337,17 @@ public enum SideLoaderUI {
         }
     }
 
+    /// 只返回应用自身的普通层级窗口（UIWindow.Level.normal）。
+    /// 不能处理 alert 等高等级窗口：LiveContainer 内嵌 SideStore 时会在 Alert 层级加一个
+    /// 透明版本信息浮窗（LC/SS 版本号），若给它铺上主题背景会盖住整个应用界面，
+    /// 表现为黑屏/渐变屏只剩底部版本文字。
     private static func allWindows() -> [UIWindow] {
         var result: [UIWindow] = []
         for scene in UIApplication.shared.connectedScenes {
             guard let windowScene = scene as? UIWindowScene else { continue }
-            result.append(contentsOf: windowScene.windows)
+            result.append(contentsOf: windowScene.windows.filter { $0.windowLevel == .normal })
         }
-        if result.isEmpty, let keyWindow = UIApplication.alt_shared?.alt_keyWindow {
+        if result.isEmpty, let keyWindow = UIApplication.alt_shared?.alt_keyWindow, keyWindow.windowLevel == .normal {
             result.append(keyWindow)
         }
         return result
@@ -387,11 +391,14 @@ public enum SideLoaderUI {
             tableView.backgroundColor = .altBackground
         } else if let viewController = view.next as? UIViewController, viewController.view === view {
             let name = String(describing: type(of: viewController))
-            if name.contains("ViewController") && !name.contains("Settings") && !name.contains("Alert") && !name.contains("Navigation") && !name.contains("TabBar") && !name.contains("Hosting") {
+            // 跳过纯 UIViewController 壳（例如透明浮窗的根控制器），避免整屏被背景铺满
+            if name != "UIViewController" &&
+                !name.contains("Settings") && !name.contains("Alert") &&
+                !name.contains("Navigation") && !name.contains("TabBar") &&
+                !name.contains("Hosting") && !name.contains("Window")
+            {
                 view.backgroundColor = .altBackground
                 viewController.view.backgroundColor = .altBackground
-            } else if name.contains("SettingsViewController") {
-                view.backgroundColor = .altBackground
             }
         }
         for subview in view.subviews {
