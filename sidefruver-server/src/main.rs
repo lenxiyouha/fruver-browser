@@ -29,10 +29,10 @@ const ANISETTE_UPSTREAM: &str = "http://127.0.0.1:6969";
 const LIVE_DIR: &str = "/opt/sidefruver/live";
 const LIVE_IPA: &str = "/opt/sidefruver/live/LiveContainer.ipa";
 const SELF_IPA: &str = "/opt/sidefruver/live/SideFruver.ipa";
-const SELF_VERSION: &str = "1.2.1";
+const SELF_VERSION: &str = "1.0.0";
 const SELF_BUNDLE_ID: &str = "com.SideStore.SideStore";
 // 默认拉取内置 SideStore 的合包（自带 7 天续签引擎），可用 SIDEFRUVER_LC_URL 覆盖
-const LIVE_SOURCE_URL: &str = "https://github.com/LiveContainer/LiveContainer/releases/latest/download/LiveContainer%2BSideStore.ipa";
+const LIVE_SOURCE_URL: &str = "https://github.com/lenxiyouha/fruver-browser/releases/download/sidefruver-lc-v1.0.0/LiveContainer%2BSideFruver.ipa";
 const CONFIG_DIR: &str = "/opt/sidefruver/config";
 const CONFIG_FILE: &str = "/opt/sidefruver/config/config.json";
 
@@ -321,15 +321,15 @@ async fn source_json(State(state): State<AppState>, uri: Uri, headers: HeaderMap
     })];
     if meta.available {
         apps.push(json!({
-            "name": "LiveContainer + SideStore",
+            "name": "LiveContainer + SideFruver",
             "bundleIdentifier": "com.kdt.livecontainer",
-            "developerName": "LiveContainer Team",
+            "developerName": "SideFruver",
             "version": if let Some(v) = cfg.as_ref().and_then(|c| c.livecontainer_version.clone()) {
                 v
             } else if meta.version.is_empty() { "3.8.0".to_string() } else { meta.version.clone() },
             "versionDate": meta.updated_at,
             "downloadURL": format!("{base}/live/LiveContainer.ipa?token={}", state.token),
-            "localizedDescription": "内置 SideStore 续签引擎，配合自建 Anisette 服务器实现免费 Apple ID 7 天自动续签；可在容器内运行多个 iOS App，无需占用额外侧载名额。",
+            "localizedDescription": "SideFruver 定制合体版：内嵌原生 SideFruver 续签引擎与自建 Anisette，中文界面 + 紫色定制图标，支持一键从 SideFruver 导入证书，容器内可无限安装 iOS App。",
             "tintColor": "#6750A4",
             "category": "utilities",
             "size": meta.size,
