@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SideFruver 服务端一键安装脚本（Rust Anisette + LiveContainer 一键源）
+# Side Loader 服务端一键安装脚本（Rust Anisette + LiveContainer 一键源）
 # 用法：bash setup.sh [token] [backend] [公网地址] [public|local]
 # 例：  bash setup.sh lll windows http://85.137.246.102:8898
 #       bash setup.sh lll windows http://127.0.0.1:8898 local   # 本地回环模式，仅监听 127.0.0.1
@@ -19,7 +19,7 @@ PORT=8898
 REPO="lenxiyouha/fruver-browser"
 RELEASE_TAG="sidefruver-v1.0.1"
 
-echo "==> SideFruver 一键部署"
+echo "==> Side Loader 一键部署"
 echo "    token=$TOKEN  backend=$BACKEND  public=$PUBLIC_BASE  port=$PORT  mode=$MODE host=$HOST"
 
 # ---------- 1. Docker（运行 Rust anisette-server-rs 官方多架构镜像） ----------
@@ -59,7 +59,7 @@ fi
 mkdir -p /opt/sidefruver/live /opt/sidefruver/config
 cat > /etc/systemd/system/sidefruver.service << EOF
 [Unit]
-Description=SideFruver Rust Server (Anisette proxy + LiveContainer source)
+Description=Side Loader Rust Server (Anisette proxy + LiveContainer source)
 After=network-online.target docker.service
 Wants=network-online.target
 

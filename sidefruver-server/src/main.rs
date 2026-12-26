@@ -1,4 +1,4 @@
-//! SideFruver 服务端（Rust）
+//! Side Loader 服务端（Rust）
 //! - 反代自建 Rust Anisette 服务器（anisette-server-rs，127.0.0.1:6969）
 //! - 提供 AltStore / SideStore 兼容的 LiveContainer 软件源 source.json
 //! - 一键从 GitHub 拉取 / 更新官方 LiveContainer IPA
@@ -177,7 +177,7 @@ async fn main() {
 
     let addr = format!("{bind_host}:{port}");
     println!(
-        "SideFruver server v{VERSION} listening on {addr} (local_mode={local_mode}, public_base={public_base})"
+        "Side Loader server v{VERSION} listening on {addr} (local_mode={local_mode}, public_base={public_base})"
     );
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
     axum::serve(listener, app).await.unwrap();
@@ -314,7 +314,7 @@ async fn source_json(State(state): State<AppState>, uri: Uri, headers: HeaderMap
         "version": SELF_VERSION,
         "versionDate": meta.updated_at,
         "downloadURL": format!("{base}/live/SideFruver.ipa?token={}", state.token),
-        "localizedDescription": "Side Loader（原 SideFruver）：基于原生源码重构的中文侧载管理端，内置自建 Anisette 服务器、7 天续签本软件、外观与背景主题定制，并可一键把签名证书导入 LiveContainer。",
+        "localizedDescription": "Side Loader：基于原生源码重构的中文侧载管理端，内置自建 Anisette 服务器、7 天续签本软件、外观与背景主题定制，并可一键把签名证书导入 LiveContainer。",
         "tintColor": "#6750A4",
         "category": "utilities",
         "size": self_size,
@@ -363,7 +363,7 @@ async fn source_json(State(state): State<AppState>, uri: Uri, headers: HeaderMap
         .into_response()
 }
 
-/// SideStore 默认源列表（替代 sidestore.io/default-sources），让内置浏览器自动推荐 SideFruver 源
+/// SideStore 默认源列表（替代 sidestore.io/default-sources），让内置浏览器自动推荐 Side Loader 源
 async fn default_sources_json(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
     if !auth_ok(&state, &uri, &headers) {
         return unauthorized();
@@ -798,7 +798,7 @@ const ADMIN_HTML: &str = r#"<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SideFruver 配置中心</title>
+<title>Side Loader 配置中心</title>
 <style>
 :root{color-scheme:light dark;--bg:#f7f3fb;--card:#fff;--fg:#1d1b20;--muted:#625b71;--pri:#6750a4;--pri2:#7f67be;--bd:#d0c4dd;--ok:#2e7d32;--err:#b3261e}
 @media(prefers-color-scheme:dark){:root{--bg:#141218;--card:#211f26;--fg:#e6e0e9;--muted:#cac4d0;--pri:#d0bcff;--pri2:#b69df8;--bd:#49454f}}
@@ -825,7 +825,7 @@ code{background:rgba(103,80,164,.12);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <div class="wrap">
-<h1>SideFruver 配置中心</h1>
+<h1>Side Loader 配置中心</h1>
 <div class="sub">上传你自己的配置文件，立即覆盖 servers.json、软件源信息与 LiveContainer 拉取地址（支持本地回环部署）</div>
 
 <div class="card">
@@ -836,7 +836,7 @@ code{background:rgba(103,80,164,.12);padding:1px 6px;border-radius:6px}
     <button class="danger" id="btnReset">恢复默认</button>
   </div>
   <textarea id="cfg" spellcheck="false" placeholder='{
-  "name": "我的 SideFruver 源",
+  "name": "我的 Side Loader 源",
   "subtitle": "自建 Anisette + 续签",
   "public_base": "http://127.0.0.1:8898",
   "servers": [

@@ -1,16 +1,16 @@
-# SideFruver Server v1.1.0
+# Side Loader Server v1.1.0
 
-Rust 编写的 SideFruver 后端：自建 Anisette 反向代理 + SideStore 兼容软件源 + LiveContainer 托管，支持**本地回环模式**与**自行上传配置文件**。
+Rust 编写的 Side Loader 后端：自建 Anisette 反向代理 + SideStore 兼容软件源 + LiveContainer 托管，支持**本地回环模式**与**自行上传配置文件**。
 
 ## 功能
 
 | 路由 | 说明 |
 | --- | --- |
 | `GET /health?token=` | 健康检查（含模式、绑定地址、配置状态） |
-| `GET /servers.json?token=` | SideStore/SideFruver 内置 Anisette 服务器列表（可被上传配置覆盖） |
-| `GET /source.json?token=` | AltStore/SideStore 兼容软件源（SideFruver + LiveContainer） |
+| `GET /servers.json?token=` | SideStore / Side Loader 内置 Anisette 服务器列表（可被上传配置覆盖） |
+| `GET /source.json?token=` | AltStore/SideStore 兼容软件源（Side Loader + LiveContainer） |
 | `GET /live/LiveContainer.ipa?token=` | 下载 LiveContainer（或合体版）IPA |
-| `GET /live/SideFruver.ipa?token=` | 下载 SideFruver 原生 IPA |
+| `GET /live/SideFruver.ipa?token=` | 下载 Side Loader 原生 IPA |
 | `POST /api/livecontainer/refresh?token=` | 后台重新拉取 LiveContainer IPA |
 | `/anisette*` | 透传到本机 `127.0.0.1:6969` 的 Rust Anisette（含 V3 WebSocket） |
 | `GET /admin?token=` | **配置中心网页**：选择/粘贴 JSON 配置文件，上传即生效 |
@@ -39,7 +39,7 @@ bash setup.sh lll windows http://127.0.0.1:8898 local
 
 ```json
 {
-  "name": "我的 SideFruver 源",
+  "name": "我的 Side Loader 源",
   "subtitle": "自建 Anisette + 7 天续签",
   "public_base": "http://127.0.0.1:8898",
   "servers": [
