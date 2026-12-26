@@ -30,7 +30,7 @@ const LIVE_DIR: &str = "/opt/sidefruver/live";
 const LIVE_IPA: &str = "/opt/sidefruver/live/LiveContainer.ipa";
 const SELF_IPA: &str = "/opt/sidefruver/live/SideFruver.ipa";
 const SELF_VERSION: &str = "1.2.1";
-const SELF_BUNDLE_ID: &str = "com.fruver.sidefruver";
+const SELF_BUNDLE_ID: &str = "com.SideStore.SideStore";
 // 默认拉取内置 SideStore 的合包（自带 7 天续签引擎），可用 SIDEFRUVER_LC_URL 覆盖
 const LIVE_SOURCE_URL: &str = "https://github.com/LiveContainer/LiveContainer/releases/latest/download/LiveContainer%2BSideStore.ipa";
 const CONFIG_DIR: &str = "/opt/sidefruver/config";
@@ -156,6 +156,7 @@ async fn main() {
         .route("/health", get(health))
         .route("/servers.json", get(servers_json))
         .route("/source.json", get(source_json))
+        .route("/default-sources", get(default_sources_json))
         .route("/api/livecontainer/refresh", post(refresh_live))
         .route("/live/LiveContainer.ipa", get(download_live))
         .route("/live/SideFruver.ipa", get(download_self))
@@ -313,7 +314,7 @@ async fn source_json(State(state): State<AppState>, uri: Uri, headers: HeaderMap
         "version": SELF_VERSION,
         "versionDate": meta.updated_at,
         "downloadURL": format!("{base}/live/SideFruver.ipa?token={}", state.token),
-        "localizedDescription": "MD3 Expressive 侧载管理端：自建 Anisette、一键续签本软件、证书直导 LiveContainer。",
+        "localizedDescription": "基于 SideStore 原生重构的中文侧载管理端：内置自建 Anisette 服务器、7 天续签本软件、一键把签名证书导入 LiveContainer。",
         "tintColor": "#6750A4",
         "category": "utilities",
         "size": self_size,
@@ -357,6 +358,38 @@ async fn source_json(State(state): State<AppState>, uri: Uri, headers: HeaderMap
     (
         StatusCode::OK,
         [(header::CONTENT_TYPE, HeaderValue::from_static("application/json"))],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+/// SideStore 默认源列表（替代 sidestore.io/default-sources），让内置浏览器自动推荐 SideFruver 源
+async fn default_sources_json(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
+    if !auth_ok(&state, &uri, &headers) {
+        return unauthorized();
+    }
+    let cfg = state.config.read().await.clone();
+    let base = effective_base(&state, &cfg);
+    let token_query = if state.token.is_empty() {
+        String::new()
+    } else {
+        format!("?token={}", state.token)
+    };
+    let body = json!({
+        "version": 1,
+        "default": [{
+            "identifier": "com.fruver.sidefruver.source",
+            "sourceURL": format!("{base}/source.json{token_query}"),
+            "bundleIDs": ["com.SideStore.SideStore", "com.kdt.livecontainer"]
+        }],
+        "blocked": []
+    });
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("application/json")),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
         body.to_string(),
     )
         .into_response()

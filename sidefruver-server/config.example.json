@@ -1,0 +1,20 @@
+{
+  "name": "SideFruver 自建源",
+  "subtitle": "自建 Anisette + 一键续签 + LiveContainer",
+  "public_base": "http://85.137.246.102:8898",
+  "servers": [
+    {
+      "name": "SideFruver 自建 Anisette",
+      "address": "/anisette",
+      "kind": 2
+    },
+    {
+      "name": "本地回环 127.0.0.1",
+      "address": "http://127.0.0.1:8898/anisette",
+      "kind": 2
+    }
+  ],
+  "livecontainer_version": "3.8.16",
+  "extra_apps": [],
+  "note": "示例配置，可按需修改后上传到 /admin"
+}
