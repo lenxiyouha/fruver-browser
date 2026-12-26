@@ -30,9 +30,14 @@ import UniformTypeIdentifiers
           result(true)
         } else if call.method == "pickCertificate" {
           // 让用户从「文件」中选择 .p12 / .pfx 签名证书，返回 Base64
-          let types: [UTType] = [UTType(filenameExtension: "p12"), UTType(filenameExtension: "pfx")]
-            .compactMap { $0 }
-          let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+          let picker: UIDocumentPickerViewController
+          if #available(iOS 14.0, *) {
+            let types: [UTType] = [UTType(filenameExtension: "p12"), UTType(filenameExtension: "pfx")]
+              .compactMap { $0 }
+            picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+          } else {
+            picker = UIDocumentPickerViewController(documentTypes: ["com.apple.pkcs12"], in: .import)
+          }
           picker.allowsMultipleSelection = false
           self.pickerDelegate = CertificatePickerDelegate(result: result)
           picker.delegate = self.pickerDelegate
