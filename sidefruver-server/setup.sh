@@ -1,18 +1,26 @@
 #!/usr/bin/env bash
 # SideFruver 服务端一键安装脚本（Rust Anisette + LiveContainer 一键源）
-# 用法：bash setup.sh [token] [backend] [公网地址]
+# 用法：bash setup.sh [token] [backend] [公网地址] [public|local]
 # 例：  bash setup.sh lll windows http://85.137.246.102:8898
+#       bash setup.sh lll windows http://127.0.0.1:8898 local   # 本地回环模式，仅监听 127.0.0.1
 set -euo pipefail
 
 TOKEN="${1:-lll}"
 BACKEND="${2:-windows}"
-PUBLIC_BASE="${3:-http://$(curl -s -m 6 ifconfig.me || echo 127.0.0.1):8898}"
+MODE="${4:-public}"
+if [ "$MODE" = "local" ]; then
+  HOST="127.0.0.1"
+  PUBLIC_BASE="${3:-http://127.0.0.1:8898}"
+else
+  HOST="0.0.0.0"
+  PUBLIC_BASE="${3:-http://$(curl -s -m 6 ifconfig.me || echo 127.0.0.1):8898}"
+fi
 PORT=8898
 REPO="lenxiyouha/fruver-browser"
 RELEASE_TAG="sidefruver-v1.0.1"
 
 echo "==> SideFruver 一键部署"
-echo "    token=$TOKEN  backend=$BACKEND  public=$PUBLIC_BASE  port=$PORT"
+echo "    token=$TOKEN  backend=$BACKEND  public=$PUBLIC_BASE  port=$PORT  mode=$MODE host=$HOST"
 
 # ---------- 1. Docker（运行 Rust anisette-server-rs 官方多架构镜像） ----------
 if ! command -v docker >/dev/null 2>&1; then
@@ -48,7 +56,7 @@ else
 fi
 
 # ---------- 3. systemd 服务 ----------
-mkdir -p /opt/sidefruver/live
+mkdir -p /opt/sidefruver/live /opt/sidefruver/config
 cat > /etc/systemd/system/sidefruver.service << EOF
 [Unit]
 Description=SideFruver Rust Server (Anisette proxy + LiveContainer source)
@@ -58,9 +66,12 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment=SIDEFRUVER_PORT=$PORT
+Environment=SIDEFRUVER_HOST=$HOST
+Environment=SIDEFRUVER_LOCAL=$([ "$MODE" = "local" ] && echo 1 || echo 0)
 Environment=SIDEFRUVER_TOKEN=$TOKEN
 Environment=SIDEFRUVER_BACKEND=$BACKEND
 Environment=SIDEFRUVER_PUBLIC_BASE=$PUBLIC_BASE
+Environment=SIDEFRUVER_CONFIG_FILE=/opt/sidefruver/config/config.json
 ExecStart=/usr/local/bin/sidefruver-server
 Restart=always
 RestartSec=3
@@ -94,3 +105,4 @@ echo "    健康检查: $PUBLIC_BASE/health?token=$TOKEN"
 echo "    软件源:   $PUBLIC_BASE/source.json?token=$TOKEN"
 echo "    Anisette: $PUBLIC_BASE/anisette (在 SideStore 中填此地址)"
 echo "    LiveContainer IPA: $PUBLIC_BASE/live/LiveContainer.ipa?token=$TOKEN"
+echo "    配置上传页: $PUBLIC_BASE/admin?token=$TOKEN  (可上传自定义 JSON 配置：servers / 源信息 / LiveContainer 地址)"

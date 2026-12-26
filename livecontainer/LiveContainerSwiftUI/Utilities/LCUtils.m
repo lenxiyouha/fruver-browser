@@ -102,6 +102,11 @@
 
 + (NSString *)storeInstallURLScheme {
     if ([self store] == SideStore) {
+        // SideFruver 定制：优先走 sidefruver://，未安装时退回 sidestore://
+        NSURL *sideFruverURL = [NSURL URLWithString:@"sidefruver://"];
+        if (sideFruverURL && [[UIApplication sharedApplication] canOpenURL:sideFruverURL]) {
+            return @"sidefruver://install?url=%@";
+        }
         return @"sidestore://install?url=%@";
     } else {
         return @"altstore://install?url=%@";

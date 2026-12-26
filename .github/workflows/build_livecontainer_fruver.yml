@@ -1,0 +1,187 @@
+name: Build LiveContainer SideFruver Edition
+
+# 基于定制版 LiveContainer 源码编译：
+#   1) LiveContainer.ipa              —— 独立版（中文 + SideFruver 证书直导 + 定制图标）
+#   2) LiveContainer+SideFruver.ipa   —— 合体版，内嵌原生 SideFruver 作为 SideStoreApp.framework
+# 合体版会自动拉取最近一次成功的原生 SideFruver 构建产物，失败时回退到自建服务器。
+on:
+  push:
+    tags:
+      - 'sidefruver-lc-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build-livecontainer:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install ldid
+        run: brew install ldid
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build LiveContainer archive
+        working-directory: livecontainer
+        run: |
+          set -e
+          xcodebuild archive \
+            -project LiveContainer.xcodeproj \
+            -scheme LiveContainer \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath "$PWD/../archive" \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM= \
+            | tee /tmp/lc-build.log | tail -40
+
+      - name: Package standalone LiveContainer.ipa
+        run: |
+          set -e
+          rm -rf work && mkdir work && cd work
+          cp -R archive.xcarchive/Products/Applications Payload
+          # 独立版不带 SideStoreSupport.framework（需要时由合体版或 SideFruver 提供）
+          if [ -d Payload/LiveContainer.app/Frameworks/SideStoreSupport.framework ]; then
+            mv Payload/LiveContainer.app/Frameworks/SideStoreSupport.framework /tmp/SideStoreSupport.framework
+          fi
+          zip -r -q ../LiveContainer.ipa Payload -x "._*" -x ".DS_Store" -x "__MACOSX"
+          ls -lh ../LiveContainer.ipa
+
+      - name: Fetch native SideFruver IPA
+        id: fetch-sf
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          mkdir -p sf
+          RUN_ID=$(gh run list --workflow=build_sidefruver_native.yml --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          echo "latest native run: $RUN_ID"
+          if [ -n "$RUN_ID" ]; then
+            gh run download "$RUN_ID" -n sidefruver-native-ipa -D sf
+          fi
+          if [ ! -f sf/sidefruver-native.ipa ]; then
+            echo "artifact download failed, fallback to self-hosted server"
+            curl -fL --retry 3 --retry-delay 3 -o sf/sidefruver-native.ipa \
+              "http://85.137.246.102:8898/live/SideFruver.ipa?token=lll"
+          fi
+          ls -lh sf/sidefruver-native.ipa
+          echo "ok=1" >> $GITHUB_OUTPUT
+
+      - name: Package merged LiveContainer+SideFruver.ipa
+        run: |
+          set -e
+          rm -rf merge && mkdir merge && cd merge
+          cp -R archive.xcarchive/Products/Applications Payload
+          # 合体版需要保留 SideStoreSupport.framework
+          if [ -d /tmp/SideStoreSupport.framework ]; then
+            mkdir -p Payload/LiveContainer.app/Frameworks
+            cp -R /tmp/SideStoreSupport.framework Payload/LiveContainer.app/Frameworks/
+          fi
+
+          # 写入 SideStore/SideFruver 相关的 Info.plist 键与设置项
+          PLIST=Payload/LiveContainer.app/Info.plist
+          /usr/libexec/PlistBuddy -c 'Delete :ALTAppGroups' "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c 'Add :ALTAppGroups array' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Add :ALTAppGroups: string group.com.SideStore.SideStore' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Delete :CFBundleURLTypes:1' "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:1 dict' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:1:CFBundleURLName string com.kdt.livecontainer.sidestoreurlscheme' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:1:CFBundleURLSchemes array' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:1:CFBundleURLSchemes:0 string sidestore' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Delete :CFBundleURLTypes:2' "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:2 dict' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:2:CFBundleURLName string com.kdt.livecontainer.sidestorebackupurlscheme' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:2:CFBundleURLSchemes array' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:2:CFBundleURLSchemes:0 string sidestore-com.kdt.livecontainer' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Delete :INIntentsSupported' "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c 'Add :INIntentsSupported array' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Add :INIntentsSupported:0 string RefreshAllIntent' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Add :INIntentsSupported:1 string ViewAppIntent' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Delete :NSUserActivityTypes' "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c 'Add :NSUserActivityTypes array' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Add :NSUserActivityTypes:0 string RefreshAllIntent' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Add :NSUserActivityTypes:1 string ViewAppIntent' "$PLIST"
+
+          ROOT_PLIST=Payload/LiveContainer.app/Settings.bundle/Root.plist
+          if [ -f "$ROOT_PLIST" ]; then
+            /usr/libexec/PlistBuddy -c 'Delete :PreferenceSpecifiers:3' "$ROOT_PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c 'Add :PreferenceSpecifiers:3 dict' "$ROOT_PLIST"
+            /usr/libexec/PlistBuddy -c 'Add :PreferenceSpecifiers:3:Type string PSToggleSwitchSpecifier' "$ROOT_PLIST"
+            /usr/libexec/PlistBuddy -c 'Add :PreferenceSpecifiers:3:Title string Open SideFruver' "$ROOT_PLIST"
+            /usr/libexec/PlistBuddy -c 'Add :PreferenceSpecifiers:3:Key string LCOpenSideStore' "$ROOT_PLIST"
+            /usr/libexec/PlistBuddy -c 'Add :PreferenceSpecifiers:3:DefaultValue bool false' "$ROOT_PLIST"
+          fi
+
+          # 解包原生 SideFruver，作为 SideStoreApp.framework 内嵌
+          rm -rf sf_unzip && mkdir sf_unzip
+          unzip -q ../sf/sidefruver-native.ipa -d sf_unzip
+          APP_PATH=$(find sf_unzip/Payload -maxdepth 1 -name "*.app" | head -1)
+          echo "embedded app: $APP_PATH"
+          BIN_NAME=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP_PATH/Info.plist")
+          echo "embedded binary: $BIN_NAME"
+          FW=Payload/LiveContainer.app/Frameworks/SideStoreApp.framework
+          rm -rf "$FW"
+          mv "$APP_PATH" "$FW"
+          rm -rf sf_unzip
+          wget -q https://github.com/LiveContainer/dylibify/releases/download/1.0/dylibify -O dylibify
+          chmod +x dylibify
+          ./dylibify "$FW/$BIN_NAME" "$FW/$BIN_NAME.dylib"
+          rm -f "$FW/$BIN_NAME"
+          mv "$FW/$BIN_NAME.dylib" "$FW/$BIN_NAME"
+          ldid -S"" "$FW/$BIN_NAME"
+          cp ../livecontainer/.github/sidelc/LCAppInfo.plist "$FW/"
+
+          # 复制 Intents 定义
+          for f in Intents.intentdefinition ViewApp.intentdefinition; do
+            [ -f "$FW/$f" ] && cp "$FW/$f" Payload/LiveContainer.app/
+          done
+          if [ -d "$FW/Metadata.appintents" ]; then
+            rm -rf Payload/LiveContainer.app/Metadata.appintents
+            cp -R "$FW/Metadata.appintents" Payload/LiveContainer.app/Metadata.appintents
+            sed -i '' 's/9SideStore20RefreshAllAppsIntentV/16SideStoreSupport20RefreshAllAppsIntentV/g' Payload/LiveContainer.app/Metadata.appintents/extract.actionsdata || true
+            sed -i '' 's/9SideStore26RefreshAllAppsWidgetIntentV/16SideStoreSupport26RefreshAllAppsWidgetIntentV/g' Payload/LiveContainer.app/Metadata.appintents/extract.actionsdata || true
+          fi
+
+          # Widget 扩展与 LiveContainer 的 widget 对齐
+          if [ -d "$FW/PlugIns/AltWidgetExtension.appex" ]; then
+            rm -rf Payload/LiveContainer.app/PlugIns/LiveWidgetExtension.appex
+            mv "$FW/PlugIns/AltWidgetExtension.appex" Payload/LiveContainer.app/PlugIns/LiveWidgetExtension.appex
+            WP=Payload/LiveContainer.app/PlugIns/LiveWidgetExtension.appex
+            /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.kdt.livecontainer.LiveWidget' "$WP/Info.plist"
+            /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable LiveWidgetExtension' "$WP/Info.plist"
+            if [ -f "$WP/AltWidgetExtension" ]; then mv "$WP/AltWidgetExtension" "$WP/LiveWidgetExtension"; fi
+            ldid -S../livecontainer/.github/sidelc/LiveWidgetExtension_adhoc.xml "$WP/LiveWidgetExtension"
+          fi
+          find Payload -type d -name "_CodeSignature" -exec rm -rf {} + 2>/dev/null || true
+          rm -rf ../LiveContainer+SideFruver.ipa
+          zip -r -q ../LiveContainer+SideFruver.ipa Payload -x "._*" -x ".DS_Store" -x "__MACOSX"
+          ls -lh ../LiveContainer.ipa ../LiveContainer+SideFruver.ipa
+
+      - name: Upload IPA artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: livecontainer-sidefruver-ipa
+          path: |
+            LiveContainer.ipa
+            LiveContainer+SideFruver.ipa
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach IPA to Release
+        if: startsWith(github.ref, 'refs/tags/sidefruver-lc-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            LiveContainer.ipa
+            LiveContainer+SideFruver.ipa
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -156,6 +156,10 @@ extension LCUtils {
     }
     
     public static func getStoreName() -> String {
+        // SideFruver 定制：优先识别 SideFruver（同时兼容 sidestore:// scheme 的 SideFruver）
+        if let url = URL(string: "sidefruver://"), UIApplication.shared.canOpenURL(url) {
+            return "SideFruver"
+        }
         switch LCUtils.store() {
         case .AltStore:
             return "AltStore"

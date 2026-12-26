@@ -108,13 +108,6 @@ struct LCSettingsView: View {
                                 }
                             }
                         }
-                        // SideFruver 证书直导入口
-                        Button {
-                            Task{ await importCertificateFromSideFruver() }
-                        } label: {
-                            Text("从 SideFruver 导入证书")
-                        }
-                        
                         NavigationLink {
                             LCJITLessDiagnoseView()
                         } label: {
@@ -127,6 +120,24 @@ struct LCSettingsView: View {
                         Text("lc.settings.jitLessDesc".loc)
                     }
                 }
+                // SideFruver 定制区：一键从 SideFruver 导入/刷新签名证书，或直接跳转 SideFruver
+                Section {
+                    Button {
+                        Task{ await importCertificateFromSideFruver() }
+                    } label: {
+                        Label(certificateDataFound ? "lc.sidefruver.refreshCertificate".loc : "lc.sidefruver.importCertificate".loc, systemImage: "key.horizontal")
+                    }
+                    Button {
+                        openSideFruver()
+                    } label: {
+                        Label("lc.sidefruver.openApp".loc, systemImage: "arrow.up.forward.app")
+                    }
+                } header: {
+                    Text("lc.sidefruver.section".loc)
+                } footer: {
+                    Text("lc.sidefruver.footer".loc)
+                }
+                
                 if (store != .Unknown && store != .ADP) || LCUtils.isAppGroupAltStoreLike() {
                     Section{
                         NavigationLink {
@@ -663,7 +674,26 @@ struct LCSettingsView: View {
     func importCertificateFromSideFruver() async {
         let callback = "livecontainer%3A%2F%2Fcertificate%3Fcert%3D%24%28BASE64_CERT%29%26password%3D%24%28PASSWORD%29"
         guard let url = URL(string: "sidefruver://certificate?callback_template=\(callback)") else { return }
-        await UIApplication.shared.open(url)
+        let sideStoreFallback = URL(string: "sidestore://certificate?callback_template=\(callback)")
+        if UIApplication.shared.canOpenURL(url) {
+            await UIApplication.shared.open(url)
+        } else if let fallback = sideStoreFallback, UIApplication.shared.canOpenURL(fallback) {
+            await UIApplication.shared.open(fallback)
+        } else {
+            errorInfo = "未检测到 SideFruver，请先安装 SideFruver。"
+            errorShow = true
+        }
+    }
+    
+    /// 打开 SideFruver 主程序
+    func openSideFruver() {
+        guard let url = URL(string: "sidefruver://") else { return }
+        if UIApplication.shared.canOpenURL(url) {
+            UIApplication.shared.open(url)
+        } else {
+            errorInfo = "未检测到 SideFruver，请先安装 SideFruver。"
+            errorShow = true
+        }
     }
 
     func onSideStoreCertificateCallback(certificateData: Data, password: String) {
