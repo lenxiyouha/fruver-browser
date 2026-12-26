@@ -1,0 +1,57 @@
+name: Build SideFruver Native (SideStore fork IPA)
+
+# 基于 SideStore 原生源码重构的 SideFruver：中文界面 + 内置自建 Anisette 服务器
+# 触发：推送 sidefruver-native-v* 标签或手动触发
+on:
+  push:
+    tags:
+      - 'sidefruver-native-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-native:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: sidestore-fruver
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install ldid
+        run: brew install ldid
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build IPA (archive + fakesign)
+        run: |
+          set -e
+          make -B build
+          make fakesign
+          make ipa
+          ls -lh SideStore.ipa
+
+      - name: Rename IPA
+        run: |
+          cp SideStore.ipa ../sidefruver-native.ipa
+          ls -lh ../sidefruver-native.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sidefruver-native-ipa
+          path: sidefruver-native.ipa
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach IPA to Release
+        if: startsWith(github.ref, 'refs/tags/sidefruver-native-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: sidefruver-native.ipa
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

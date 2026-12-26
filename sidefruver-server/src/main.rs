@@ -95,6 +95,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/health", get(health))
+        .route("/servers.json", get(servers_json))
         .route("/source.json", get(source_json))
         .route("/api/livecontainer/refresh", post(refresh_live))
         .route("/live/LiveContainer.ipa", get(download_live))
@@ -129,6 +130,19 @@ fn auth_ok(state: &AppState, uri: &Uri, headers: &HeaderMap) -> bool {
 
 fn unauthorized() -> Response {
     (StatusCode::FORBIDDEN, "invalid token").into_response()
+}
+
+/// SideStore 内置 Anisette 服务器列表源（替代 servers.sidestore.io，防止远程同步覆盖自建服务器）
+async fn servers_json(State(state): State<AppState>) -> Response {
+    let base = state.public_base.trim_end_matches('/');
+    let body = json!({
+        "servers": [{
+            "name": "SideFruver 自建 Anisette",
+            "address": format!("{base}/anisette"),
+            "kind": 2
+        }]
+    });
+    (StatusCode::OK, Json(body)).into_response()
 }
 
 async fn health(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
