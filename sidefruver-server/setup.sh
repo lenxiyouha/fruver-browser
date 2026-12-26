@@ -17,7 +17,7 @@ else
 fi
 PORT=8898
 REPO="lenxiyouha/fruver-browser"
-RELEASE_TAG="sidefruver-v1.0.1"
+RELEASE_TAG="sidefruver-server-v1.1.0"
 
 echo "==> Side Loader 一键部署"
 echo "    token=$TOKEN  backend=$BACKEND  public=$PUBLIC_BASE  port=$PORT  mode=$MODE host=$HOST"
@@ -96,7 +96,7 @@ for _ in $(seq 1 20); do
   fi
   sleep 1
 done
-echo "==> 拉取官方 LiveContainer IPA（可稍后重试）…"
+echo "==> 拉取 LiveContainer 合体包（可稍后重试）…"
 curl -fsS -m 10 -X POST "http://127.0.0.1:$PORT/api/livecontainer/refresh?token=$TOKEN" || true
 
 echo ""
