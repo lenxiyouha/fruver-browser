@@ -27,7 +27,7 @@ const ANISETTE_UPSTREAM: &str = "http://127.0.0.1:6969";
 const LIVE_DIR: &str = "/opt/sidefruver/live";
 const LIVE_IPA: &str = "/opt/sidefruver/live/LiveContainer.ipa";
 const SELF_IPA: &str = "/opt/sidefruver/live/SideFruver.ipa";
-const SELF_VERSION: &str = "1.2.0";
+const SELF_VERSION: &str = "1.2.1";
 const SELF_BUNDLE_ID: &str = "com.fruver.sidefruver";
 // 默认拉取内置 SideStore 的合包（自带 7 天续签引擎），可用 SIDEFRUVER_LC_URL 覆盖
 const LIVE_SOURCE_URL: &str = "https://github.com/LiveContainer/LiveContainer/releases/latest/download/LiveContainer%2BSideStore.ipa";

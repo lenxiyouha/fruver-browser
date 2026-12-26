@@ -257,18 +257,20 @@ class PageHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 22, 20, 10),
-      child: Row(children: [
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title, style: TextStyle(fontSize: 34, fontWeight: FontWeight.w800, letterSpacing: -0.8, color: cs.onSurface)),
-          if (subtitle != null) ...[
-            const SizedBox(height: 4),
-            Text(subtitle!, style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, height: 1.4)),
-          ],
-        ])),
-        if (trailing != null) trailing!,
-      ]),
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 22, 20, 10),
+        child: Row(children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: TextStyle(fontSize: 34, fontWeight: FontWeight.w800, letterSpacing: -0.8, color: cs.onSurface)),
+            if (subtitle != null) ...[
+              const SizedBox(height: 4),
+              Text(subtitle!, style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, height: 1.4)),
+            ],
+          ])),
+          if (trailing != null) trailing!,
+        ]),
+      ),
     );
   }
 }
@@ -300,11 +302,13 @@ class SectionLabel extends StatelessWidget {
   const SectionLabel({super.key, required this.text});
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(24, 16, 24, 10),
-        child: Text(text.toUpperCase(),
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.1,
-                color: Theme.of(context).colorScheme.primary)),
+  Widget build(BuildContext context) => SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 10),
+          child: Text(text.toUpperCase(),
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.1,
+                  color: Theme.of(context).colorScheme.primary)),
+        ),
       );
 }
 
