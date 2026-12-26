@@ -28,7 +28,14 @@ class AppConfig {
   String get sourceUrl => '$normalizedBase/source.json';
 
   /// LiveContainer IPA 直链
-  String get liveContainerIpaUrl => '$normalizedBase/live/LiveContainer.ipa';
+  String get liveContainerIpaUrl => '$normalizedBase/live/LiveContainer.ipa?token=$token';
+
+  /// SideFruver 自身 IPA 直链（用于一键给本软件续签）
+  String get selfIpaUrl => '$normalizedBase/live/SideFruver.ipa?token=$token';
+
+  /// 一键续签深链：唤起设备上的 SideStore 引擎，用当前证书重签并覆盖安装 SideFruver 本体
+  String get renewSelfUrl =>
+      'sidestore://install?url=${Uri.encodeComponent(selfIpaUrl)}';
 
   Map<String, String> get headers => token.isEmpty ? {} : {'X-SideFruver-Token': token};
 

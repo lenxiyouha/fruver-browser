@@ -26,6 +26,9 @@ const DEFAULT_PORT: u16 = 8898;
 const ANISETTE_UPSTREAM: &str = "http://127.0.0.1:6969";
 const LIVE_DIR: &str = "/opt/sidefruver/live";
 const LIVE_IPA: &str = "/opt/sidefruver/live/LiveContainer.ipa";
+const SELF_IPA: &str = "/opt/sidefruver/live/SideFruver.ipa";
+const SELF_VERSION: &str = "1.2.0";
+const SELF_BUNDLE_ID: &str = "com.fruver.sidefruver";
 // 默认拉取内置 SideStore 的合包（自带 7 天续签引擎），可用 SIDEFRUVER_LC_URL 覆盖
 const LIVE_SOURCE_URL: &str = "https://github.com/LiveContainer/LiveContainer/releases/latest/download/LiveContainer%2BSideStore.ipa";
 
@@ -95,6 +98,7 @@ async fn main() {
         .route("/source.json", get(source_json))
         .route("/api/livecontainer/refresh", post(refresh_live))
         .route("/live/LiveContainer.ipa", get(download_live))
+        .route("/live/SideFruver.ipa", get(download_self))
         .route("/anisette", any(anisette_proxy))
         .route("/anisette/", any(anisette_proxy))
         .route("/anisette/v3/client_info", any(anisette_proxy))
@@ -142,6 +146,7 @@ async fn health(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> 
         _ => "offline",
     };
     let meta = state.meta.read().await.clone();
+    let self_size = tokio::fs::metadata(SELF_IPA).await.map(|m| m.len()).unwrap_or(0);
     Json(json!({
         "ok": true,
         "service": "sidefruver",
@@ -149,6 +154,12 @@ async fn health(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> 
         "anisette": anisette,
         "backend": state.backend,
         "livecontainer": meta,
+        "sidefruver": {
+            "available": self_size > 0,
+            "version": SELF_VERSION,
+            "bundleIdentifier": SELF_BUNDLE_ID,
+            "size": self_size,
+        },
     }))
     .into_response()
 }
@@ -159,12 +170,21 @@ async fn source_json(State(state): State<AppState>, uri: Uri, headers: HeaderMap
     }
     let meta = state.meta.read().await.clone();
     let base = state.public_base.trim_end_matches('/');
-    let body = json!({
-        "name": "SideFruver Source",
-        "identifier": "com.fruver.sidefruver.source",
-        "website": "https://github.com/LiveContainer/LiveContainer",
-        "subtitle": "自建 Anisette + LiveContainer 一键安装",
-        "apps": [{
+    let self_size = tokio::fs::metadata(SELF_IPA).await.map(|m| m.len()).unwrap_or(0);
+    let mut apps = vec![json!({
+        "name": "SideFruver",
+        "bundleIdentifier": SELF_BUNDLE_ID,
+        "developerName": "SideFruver",
+        "version": SELF_VERSION,
+        "versionDate": meta.updated_at,
+        "downloadURL": format!("{base}/live/SideFruver.ipa?token={}", state.token),
+        "localizedDescription": "MD3 Expressive 侧载管理端：自建 Anisette、一键续签本软件、证书直导 LiveContainer。",
+        "tintColor": "#6750A4",
+        "category": "utilities",
+        "size": self_size,
+    })];
+    if meta.available {
+        apps.push(json!({
             "name": "LiveContainer + SideStore",
             "bundleIdentifier": "com.kdt.livecontainer",
             "developerName": "LiveContainer Team",
@@ -175,7 +195,14 @@ async fn source_json(State(state): State<AppState>, uri: Uri, headers: HeaderMap
             "tintColor": "#6750A4",
             "category": "utilities",
             "size": meta.size,
-        }]
+        }));
+    }
+    let body = json!({
+        "name": "SideFruver Source",
+        "identifier": "com.fruver.sidefruver.source",
+        "website": "https://github.com/LiveContainer/LiveContainer",
+        "subtitle": "自建 Anisette + 一键续签 SideFruver + LiveContainer",
+        "apps": apps,
     });
     (
         StatusCode::OK,
@@ -189,17 +216,32 @@ async fn download_live(State(state): State<AppState>, uri: Uri, headers: HeaderM
     if !auth_ok(&state, &uri, &headers) {
         return unauthorized();
     }
-    match tokio::fs::read(LIVE_IPA).await {
-        Ok(bytes) => (
-            StatusCode::OK,
-            [
-                (header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream")),
-                (header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment; filename=\"LiveContainer.ipa\"")),
-            ],
-            Bytes::from(bytes),
-        )
-            .into_response(),
-        Err(_) => (StatusCode::NOT_FOUND, "LiveContainer IPA 尚未就绪，请先点击刷新").into_response(),
+    serve_ipa(LIVE_IPA, "LiveContainer.ipa").await
+}
+
+async fn download_self(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
+    if !auth_ok(&state, &uri, &headers) {
+        return unauthorized();
+    }
+    serve_ipa(SELF_IPA, "SideFruver.ipa").await
+}
+
+async fn serve_ipa(path: &str, filename: &str) -> Response {
+    match tokio::fs::read(path).await {
+        Ok(bytes) => {
+            let disp = format!("attachment; filename=\"{filename}\"");
+            let disp = HeaderValue::from_str(&disp).unwrap_or(HeaderValue::from_static("attachment"));
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream")),
+                    (header::CONTENT_DISPOSITION, disp),
+                ],
+                Bytes::from(bytes),
+            )
+                .into_response()
+        }
+        Err(_) => (StatusCode::NOT_FOUND, format!("{filename} 尚未就绪")).into_response(),
     }
 }
 
