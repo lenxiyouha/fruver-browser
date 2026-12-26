@@ -7,6 +7,7 @@
 
 import SwiftUI
 import UIKit
+import Combine
 import PhotosUI
 
 final class LCSideTheme: ObservableObject {
@@ -145,8 +146,8 @@ final class LCSideTheme: ObservableObject {
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
                         .scaleEffect(1.08)
-                        .blur(radius: CGFloat(backgroundBlur))
-                        .overlay(Color.black.opacity(backgroundDim))
+                        .blur(radius: CGFloat(self.backgroundBlur))
+                        .overlay(Color.black.opacity(self.backgroundDim))
                         .clipped()
                 }
             }
