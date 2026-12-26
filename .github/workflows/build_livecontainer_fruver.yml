@@ -48,7 +48,7 @@ jobs:
         run: |
           set -e
           rm -rf work && mkdir work && cd work
-          cp -R archive.xcarchive/Products/Applications Payload
+          cp -R ../archive.xcarchive/Products/Applications Payload
           # 独立版不带 SideStoreSupport.framework（需要时由合体版或 SideFruver 提供）
           if [ -d Payload/LiveContainer.app/Frameworks/SideStoreSupport.framework ]; then
             mv Payload/LiveContainer.app/Frameworks/SideStoreSupport.framework /tmp/SideStoreSupport.framework
@@ -80,7 +80,7 @@ jobs:
         run: |
           set -e
           rm -rf merge && mkdir merge && cd merge
-          cp -R archive.xcarchive/Products/Applications Payload
+          cp -R ../archive.xcarchive/Products/Applications Payload
           # 合体版需要保留 SideStoreSupport.framework
           if [ -d /tmp/SideStoreSupport.framework ]; then
             mkdir -p Payload/LiveContainer.app/Frameworks
