@@ -181,6 +181,8 @@ struct LCTweakFolderView : View {
 
             }
         }
+        .lcHideScrollBackground()
+        .background(LCSideTheme.shared.backgroundView)
         .alert("lc.common.error".loc, isPresented: $errorShow) {
             Button("lc.common.ok".loc, action: {
             })
@@ -397,6 +399,7 @@ struct LCTweaksView: View {
             LCTweakFolderView(baseUrl: LCPath.tweakPath, isRoot: true)
         }
         .navigationViewStyle(StackNavigationViewStyle())
+        .preferredColorScheme(.dark)
 
     }
 }

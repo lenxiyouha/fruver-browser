@@ -46,6 +46,9 @@ final class SourcesViewController: UICollectionViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
+        // Side Loader 定制：使用全局主题背景
+        self.view.backgroundColor = .altBackground
+        self.collectionView.backgroundColor = .altBackground
         
         // Ensure large titles
         #if !os(tvOS)

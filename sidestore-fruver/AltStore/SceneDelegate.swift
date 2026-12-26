@@ -20,6 +20,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
         // If using a storyboard, the `window` property will automatically be initialized and attached to the scene.
         // This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
         guard let _ = (scene as? UIWindowScene) else { return }
+
+        // Side Loader：窗口就绪后应用全局主题（导航栏、标签栏、背景）
+        DispatchQueue.main.async {
+            SideLoaderUI.applyGlobalAppearance()
+        }
         
         if let context = connectionOptions.urlContexts.first
         {

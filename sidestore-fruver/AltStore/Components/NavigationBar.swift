@@ -46,33 +46,13 @@ class NavigationBar: UINavigationBar
     private func initialize()
     {
         #if !os(tvOS)
-        let standardAppearance = UINavigationBarAppearance()
-        standardAppearance.configureWithDefaultBackground()
-        standardAppearance.shadowColor = nil
-        
-        let edgeAppearance = UINavigationBarAppearance()
-        edgeAppearance.configureWithOpaqueBackground()
-        edgeAppearance.backgroundColor = self.barTintColor
-        edgeAppearance.shadowColor = nil
-        
-        if let tintColor = self.barTintColor
-        {
-            let textAttributes = [NSAttributedString.Key.foregroundColor: UIColor.white]
-            
-            standardAppearance.backgroundColor = tintColor
-            standardAppearance.titleTextAttributes = textAttributes
-            standardAppearance.largeTitleTextAttributes = textAttributes
-            
-            edgeAppearance.titleTextAttributes = textAttributes
-            edgeAppearance.largeTitleTextAttributes = textAttributes
-        }
-        else
-        {
-            standardAppearance.backgroundColor = nil
-        }
-        
+        // Side Loader 定制：半透明毛玻璃导航栏 + 圆润粗体标题 + 主题色按钮
+        let standardAppearance = SideLoaderUI.makeNavigationBarAppearance()
+        let edgeAppearance = SideLoaderUI.makeNavigationBarAppearance()
         self.scrollEdgeAppearance = edgeAppearance
         self.standardAppearance = standardAppearance
+        self.compactAppearance = standardAppearance
+        self.tintColor = .altPrimary
         #else
         if let tintColor = self.barTintColor {
             self.barTintColor = tintColor

@@ -308,14 +308,16 @@ final class SettingsViewController: UITableViewController
         super.viewDidLoad()
         
         #if !os(tvOS)
-        // --- iOS 26 fix ---
-        if #available(iOS 26.0, *) {
-            let appearance = UINavigationBarAppearance()
-            appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
-            appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
-            navigationController?.navigationBar.standardAppearance = appearance
-            navigationController?.navigationBar.scrollEdgeAppearance = appearance       // required for iOS 26, maybe enforce it in storyboard?
+        // --- Side Loader：统一毛玻璃导航栏外观 ---
+        if let navigationBar = navigationController?.navigationBar {
+            let appearance = SideLoaderUI.makeNavigationBarAppearance()
+            navigationBar.standardAppearance = appearance
+            navigationBar.scrollEdgeAppearance = appearance
+            navigationBar.compactAppearance = appearance
+            navigationBar.tintColor = .altPrimary
         }
+        self.tableView.backgroundColor = .altBackground
+        self.view.backgroundColor = .altBackground
         #endif 
         let nib = UINib(nibName: "SettingsHeaderFooterView", bundle: nil)
         self.prototypeHeaderFooterView = nib.instantiate(withOwner: nil, options: nil)[0] as? SettingsHeaderFooterView
@@ -1065,6 +1067,8 @@ extension SettingsViewController
 
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath)
     {
+        // Side Loader：为设置项添加图标
+        self.decorateWithSideLoaderIcon(cell, at: indexPath)
         if Section.allCases[indexPath.section] == .account {
             if indexPath.row == 2, let insetCell = cell as? InsetGroupTableViewCell {
                 insetCell.style = (self.accountStatus == .completed) ? .bottom : .middle
@@ -1220,6 +1224,105 @@ extension SettingsViewController
             
         case .account, .credits, .advancedSettings, .instructions, .diagnostics: return 0.0
         }
+    }
+}
+
+extension SettingsViewController
+{
+    private func sideLoaderIcon(for indexPath: IndexPath) -> String?
+    {
+        guard indexPath.section < Section.allCases.count else { return nil }
+        switch Section.allCases[indexPath.section]
+        {
+        case .signIn: return "person.crop.circle.badge.plus"
+        case .account: return nil
+        case .patreon: return "heart.fill"
+        case .display: return "photo.on.rectangle.angled"
+        case .appRefresh:
+            guard indexPath.row < AppRefreshRow.allCases.count else { return nil }
+            switch AppRefreshRow.allCases[indexPath.row]
+            {
+            case .backgroundRefresh: return "arrow.triangle.2.circlepath"
+            case .noIdleTimeout: return "moon.zzz.fill"
+            case .addToSiri: return "mic.fill"
+            case .disableAppLimit: return "infinity"
+            }
+        case .instructions: return "questionmark.circle.fill"
+        case .techyThings:
+            guard indexPath.row < TechyThingsRow.allCases.count else { return nil }
+            switch TechyThingsRow.allCases[indexPath.row]
+            {
+            case .healthCheck: return "heart.text.square.fill"
+            case .errorLog: return "exclamationmark.triangle.fill"
+            case .storageExplorer: return "folder.fill"
+            case .clearCache: return "trash.fill"
+            }
+        case .credits:
+            guard indexPath.row < CreditsRow.allCases.count else { return nil }
+            switch CreditsRow.allCases[indexPath.row]
+            {
+            case .developer: return "person.2.fill"
+            case .operations: return "gearshape.2.fill"
+            case .designer: return "paintbrush.pointed.fill"
+            case .softwareLicenses: return "doc.text.fill"
+            }
+        case .betaTesting:
+            guard indexPath.row < BetaTestingRow.allCases.count else { return nil }
+            switch BetaTestingRow.allCases[indexPath.row]
+            {
+            case .betaUpdates: return "testtube.2"
+            case .betaTrack: return "slider.horizontal.3"
+            }
+        case .advancedSettings:
+            guard indexPath.row < AdvancedSettingsRow.allCases.count else { return nil }
+            switch AdvancedSettingsRow.allCases[indexPath.row]
+            {
+            case .sendFeedback: return "envelope.fill"
+            case .refreshAttempts: return "clock.arrow.circlepath"
+            case .refreshSideJITServer: return "bolt.fill"
+            case .pairingFileManagement: return "doc.badge.gearshape"
+            case .anisetteServers: return "server.rack"
+            case .connectionConfig: return "network"
+            case .networkDiscovery: return "wifi"
+            case .developerServices: return "hammer.fill"
+            case .profileManagement: return "person.text.rectangle.fill"
+            case .certificateManagement: return "checkmark.seal.fill"
+            case .backupAndRestore: return "externaldrive.fill"
+            case .userCustomizations: return "paintbrush.fill"
+            }
+        case .diagnostics:
+            guard indexPath.row < DiagnosticsRow.allCases.count else { return nil }
+            switch DiagnosticsRow.allCases[indexPath.row]
+            {
+            case .developerOptions: return "hammer.circle.fill"
+            case .experimentalFeatures: return "flask.fill"
+            }
+        }
+    }
+
+    private func decorateWithSideLoaderIcon(_ cell: UITableViewCell, at indexPath: IndexPath)
+    {
+        guard let iconName = sideLoaderIcon(for: indexPath) else { return }
+        let label: UILabel? = cell.textLabel ?? cell.contentView.subviews.compactMap { $0 as? UILabel }.first
+        guard let label = label, label.accessibilityIdentifier != "sideloader.icon" else { return }
+        let font = label.font ?? UIFont.preferredFont(forTextStyle: .body)
+        let color = label.textColor ?? .white
+        let attributed: NSMutableAttributedString
+        if let existing = label.attributedText {
+            attributed = NSMutableAttributedString(attributedString: existing)
+        } else {
+            attributed = NSMutableAttributedString(string: label.text ?? "", attributes: [.font: font, .foregroundColor: color])
+        }
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        guard let symbol = UIImage(systemName: iconName, withConfiguration: symbolConfig)?.withTintColor(.altPrimary, renderingMode: .alwaysOriginal) else { return }
+        let attachment = NSTextAttachment()
+        attachment.image = symbol
+        attachment.bounds = CGRect(x: 0, y: -2.5, width: symbol.size.width, height: symbol.size.height)
+        let prefix = NSMutableAttributedString(attachment: attachment)
+        prefix.append(NSAttributedString(string: "  ", attributes: [.font: font]))
+        attributed.insert(prefix, at: 0)
+        label.attributedText = attributed
+        label.accessibilityIdentifier = "sideloader.icon"
     }
 }
 

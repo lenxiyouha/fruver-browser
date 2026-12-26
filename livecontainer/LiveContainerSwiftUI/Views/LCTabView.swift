@@ -15,6 +15,7 @@ struct LCTabView: View {
     
     @EnvironmentObject var sharedModel : SharedModel
     @EnvironmentObject var sceneDelegate: SceneDelegate
+    @ObservedObject private var sideTheme = LCSideTheme.shared
     @State var shouldToggleMainWindowOpen = false
     @Environment(\.scenePhase) var scenePhase
     @StateObject var downloadHelper = DownloadHelper()
@@ -26,7 +27,7 @@ struct LCTabView: View {
             if DataManager.shared.model.multiLCStatus != 2 {
                 LCSourcesView()
                     .tabItem {
-                        Label("lc.tabView.sources".loc, systemImage: "books.vertical")
+                        Label("lc.tabView.sources".loc, systemImage: "tray.2.fill")
                     }
                     .tag(LCTabIdentifier.sources)
             }
@@ -38,7 +39,7 @@ struct LCTabView: View {
             if DataManager.shared.model.multiLCStatus != 2 {
                 LCTweaksView()
                     .tabItem{
-                        Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
+                        Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver.fill")
                     }
                     .tag(LCTabIdentifier.tweaks)
             }
@@ -48,6 +49,11 @@ struct LCTabView: View {
                     Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
                 }
                 .tag(LCTabIdentifier.settings)
+        }
+        .tint(sideTheme.accentColor)
+        .preferredColorScheme(.dark)
+        .onAppear {
+            sideTheme.applyUIKitAppearance()
         }
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)

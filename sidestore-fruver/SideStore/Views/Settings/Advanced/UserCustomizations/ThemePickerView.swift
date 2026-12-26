@@ -16,6 +16,7 @@ private extension Color {
 struct ThemePickerView: View {
     @ObservedObject private var themeManager = ThemeManager.shared
     @State private var selectedColor: Color = Color(uiColor: ThemeManager.shared.primaryColor)
+    @State private var showingPhotoPicker = false
 
     var body: some View {
         ScrollView {
@@ -23,7 +24,10 @@ struct ThemePickerView: View {
                 // Section 1: LIVE INTERFACE PREVIEW
                 previewSection
 
-                // Section 2: FULL SPECTRUM COLOR WHEEL & SELECTION
+                // Section 2: BACKGROUND IMAGE & EFFECTS
+                backgroundSection
+
+                // Section 3: FULL SPECTRUM COLOR WHEEL & SELECTION
                 #if !os(tvOS)
                 colorWheelSection
                 #endif
@@ -42,13 +46,114 @@ struct ThemePickerView: View {
             .padding(.bottom, 32)
         }
         .background(Color(uiColor: .settingsBackground).ignoresSafeArea())
-        .navigationTitle("Theme Manager")
+        .navigationTitle("Appearance & Background")
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .onAppear {
             selectedColor = Color(uiColor: themeManager.primaryColor)
         }
+        .sheet(isPresented: $showingPhotoPicker) {
+            SideLoaderPhotoPicker { image in
+                showingPhotoPicker = false
+                if let image = image {
+                    themeManager.setBackgroundImage(image)
+                }
+            }
+        }
+    }
+
+    private var backgroundSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("BACKGROUND & EFFECTS")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color.white.opacity(0.6))
+                .padding(.horizontal, 16)
+
+            VStack(spacing: 0) {
+                Toggle(isOn: Binding(
+                    get: { themeManager.useCustomBackground },
+                    set: { themeManager.useCustomBackground = $0 }
+                )) {
+                    Label("Enable Custom Background", systemImage: "photo.on.rectangle.angled")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.white)
+                }
+                .tint(Color(uiColor: themeManager.primaryColor))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+
+                Rectangle().fill(Color.settingsDivider).frame(height: 0.5).padding(.horizontal, 16)
+
+                SwiftUI.Button(action: { showingPhotoPicker = true }) {
+                    HStack {
+                        Label(themeManager.backgroundImage == nil ? "Choose Background Photo" : "Change Background Photo", systemImage: "photo.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(.white)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Color.white.opacity(0.4))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                }
+
+                if themeManager.backgroundImage != nil {
+                    Rectangle().fill(Color.settingsDivider).frame(height: 0.5).padding(.horizontal, 16)
+
+                    SwiftUI.Button(role: .destructive, action: { themeManager.removeBackgroundImage() }) {
+                        HStack {
+                            Label("Remove Background Photo", systemImage: "trash.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundColor(.red)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                    }
+                }
+
+                Rectangle().fill(Color.settingsDivider).frame(height: 0.5).padding(.horizontal, 16)
+
+                sliderRow(icon: "drop.fill", title: "Background Blur", value: Binding(
+                    get: { themeManager.backgroundBlur },
+                    set: { themeManager.backgroundBlur = $0 }
+                ), range: 0...20)
+
+                Rectangle().fill(Color.settingsDivider).frame(height: 0.5).padding(.horizontal, 16)
+
+                sliderRow(icon: "circle.lefthalf.filled", title: "Background Dim", value: Binding(
+                    get: { themeManager.backgroundDim },
+                    set: { themeManager.backgroundDim = $0 }
+                ), range: 0...0.75)
+            }
+            .background(Color.settingsRowBackground)
+            .cornerRadius(16)
+
+            Text("背景会实时应用到所有页面；在不选择图片时默认使用 Side Loader 极光渐变背景。")
+                .font(.system(size: 12))
+                .foregroundColor(Color.white.opacity(0.55))
+                .padding(.horizontal, 16)
+        }
+    }
+
+    private func sliderRow(icon: String, title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label(title, systemImage: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                Spacer()
+                Text(String(format: range.upperBound <= 1 ? "%.2f" : "%.0f", value.wrappedValue))
+                    .font(.system(size: 13, weight: .medium, design: .monospaced))
+                    .foregroundColor(Color.white.opacity(0.65))
+            }
+            Slider(value: value, in: range)
+                .tint(Color(uiColor: themeManager.primaryColor))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
 
     private var previewSection: some View {
@@ -61,10 +166,10 @@ struct ThemePickerView: View {
             VStack(spacing: 16) {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("SideStore")
+                        Text("Side Loader")
                             .font(.system(size: 18, weight: .bold))
                             .foregroundColor(.white)
-                        Text("v0.6.0 • Installed")
+                        Text("v1.0.0 • Installed")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundColor(Color.white.opacity(0.6))
                     }
@@ -118,7 +223,7 @@ struct ThemePickerView: View {
 
             VStack(spacing: 0) {
                 HStack {
-                    Text("Full Spectrum Color Wheel")
+                    Label("Theme Accent Color", systemImage: "paintpalette.fill")
                         .font(.system(size: 17, weight: .bold))
                         .foregroundColor(.white)
                     Spacer()
@@ -165,6 +270,9 @@ struct ThemePickerView: View {
                 themeManager.primaryColor = uiColor
             }) {
                 HStack {
+                    Image(systemName: "circle.hexagongrid.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(Color(uiColor: preset.color))
                     Circle()
                         .fill(Color(uiColor: preset.color))
                         .frame(width: 24, height: 24)
@@ -234,7 +342,7 @@ struct ThemePickerView: View {
         }) {
             HStack {
                 Spacer()
-                Text("Reset to SideStore Classic")
+                Label("Reset Theme Color", systemImage: "arrow.counterclockwise")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(.red)
                 Spacer()

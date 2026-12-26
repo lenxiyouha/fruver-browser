@@ -94,6 +94,9 @@ class MyAppsViewController: UICollectionViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
+        // Side Loader 定制：使用全局主题背景（极光渐变 / 自定义背景图）
+        self.collectionView.backgroundColor = .altBackground
+        self.view.backgroundColor = .altBackground
         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.handleDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         
         // Allows us to intercept delegate callbacks.

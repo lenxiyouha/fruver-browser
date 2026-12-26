@@ -82,36 +82,45 @@ struct LCSettingsView: View {
     var body: some View {
         NavigationView {
             Form {
+                // Side Loader 定制：外观与背景
+                Section {
+                    NavigationLink {
+                        LCAppearanceSettingsView()
+                    } label: {
+                        Label("lc.appearance.title".loc, systemImage: "paintbrush.fill")
+                    }
+                } header: {
+                    Text("lc.appearance.section".loc)
+                } footer: {
+                    Text("lc.appearance.footer".loc)
+                }
+
                 if sharedModel.multiLCStatus != 2 {
                     Section{
                         if !certificateDataFound {
                             Button {
                                 Task{ await importCertificate() }
                             } label: {
-                                Text("lc.settings.importCertificate".loc)
+                                Label("lc.settings.importCertificate".loc, systemImage: "key.fill")
                             }
                         } else {
                             Button {
                                 Task{ await removeCertificate() }
                             } label: {
-                                Text("lc.settings.removeCertificate".loc)
+                                Label("lc.settings.removeCertificate".loc, systemImage: "key.slash.fill")
                             }
                         }
                         if store == .AltStore || store == .SideStore {
                             Button {
                                 Task{ await importCertificateFromSideStore() }
                             } label: {
-                                if certificateDataFound {
-                                    Text("lc.settings.refreshCertificateFromStore %@".localizeWithFormat(storeName))
-                                } else {
-                                    Text("lc.settings.importCertificateFromStore %@".localizeWithFormat(storeName))
-                                }
+                                Label(certificateDataFound ? "lc.settings.refreshCertificateFromStore %@".localizeWithFormat(storeName) : "lc.settings.importCertificateFromStore %@".localizeWithFormat(storeName), systemImage: "arrow.triangle.2.circlepath")
                             }
                         }
                         NavigationLink {
                             LCJITLessDiagnoseView()
                         } label: {
-                            Text("lc.settings.jitlessDiagnose".loc)
+                            Label("lc.settings.jitlessDiagnose".loc, systemImage: "stethoscope")
                         }
 
                     } header: {
@@ -144,9 +153,9 @@ struct LCSettingsView: View {
                             LCMultiLCManagementView()
                         } label: {
                             if sharedModel.multiLCStatus == 0 {
-                                Text("lc.settings.multiLC".loc)
+                                Label("lc.settings.multiLC".loc, systemImage: "square.stack.3d.up.fill")
                             } else if sharedModel.multiLCStatus == 2 {
-                                Text("lc.settings.multiLCIsSecond".loc)
+                                Label("lc.settings.multiLCIsSecond".loc, systemImage: "square.stack.3d.up.fill")
                             }
                             
                         }
@@ -169,7 +178,7 @@ struct LCSettingsView: View {
                         NavigationLink {
                             LCMultitaskSettingView()
                         } label: {
-                            Text("lc.appBanner.multitask".loc)
+                            Label("lc.appBanner.multitask".loc, systemImage: "rectangle.on.rectangle")
                         }
                     } footer: {
                         Text("lc.settings.multitaskDesc".loc)
@@ -179,7 +188,7 @@ struct LCSettingsView: View {
                 Section {
                     if JITEnabler == .SideJITServer || JITEnabler == .JITStreamerEBLegacy {
                         HStack {
-                            Text("lc.settings.JitAddress".loc)
+                            Label("lc.settings.JitAddress".loc, systemImage: "network")
                             Spacer()
                             TextField(JITEnabler == .SideJITServer ? "http://x.x.x.x:8080" : "http://[fd00::]:9172", text: $sideJITServerAddress)
                                 .multilineTextAlignment(.trailing)
@@ -187,7 +196,7 @@ struct LCSettingsView: View {
                     }
                     if JITEnabler == .SideJITServer {
                         HStack {
-                            Text("lc.settings.JitUDID".loc)
+                            Label("lc.settings.JitUDID".loc, systemImage: "number")
                             Spacer()
                             TextField("", text: $deviceUDID)
                                 .multilineTextAlignment(.trailing)
@@ -198,7 +207,7 @@ struct LCSettingsView: View {
                             Text(enablerType.displayName).tag(enablerType)
                         }
                     } label: {
-                        Text("lc.settings.jitEnabler".loc)
+                        Label("lc.settings.jitEnabler".loc, systemImage: "bolt.fill")
                     }
 
                 } header: {
@@ -214,17 +223,17 @@ struct LCSettingsView: View {
                             Text(app.appInfo.displayName()).tag(app.appInfo.relativeBundlePath!)
                         }
                     } label: {
-                        Text("lc.settings.selected32BitEmulator".loc)
+                        Label("lc.settings.selected32BitEmulator".loc, systemImage: "cpu")
                     }
                 }
                 
                 Section{
                     Toggle(isOn: $dynamicColors) {
-                        Text("lc.settings.dynamicColors".loc)
+                        Label("lc.settings.dynamicColors".loc, systemImage: "paintpalette.fill")
                     }
                     if #available(iOS 18.0, *) {
                         Toggle(isOn: $darkModeIcon) {
-                            Text("lc.settings.darkModeIcon".loc)
+                            Label("lc.settings.darkModeIcon".loc, systemImage: "moon.circle.fill")
                         }
                     }
                     
@@ -235,7 +244,7 @@ struct LCSettingsView: View {
                 }
                 Section{
                     Toggle(isOn: $frameShortIcon) {
-                        Text("lc.settings.FrameIcon".loc)
+                        Label("lc.settings.FrameIcon".loc, systemImage: "square.grid.2x2.fill")
                     }
                 } header: {
                     Text("lc.common.miscellaneous".loc)
@@ -245,7 +254,7 @@ struct LCSettingsView: View {
                 
                 Section {
                     Toggle(isOn: $silentSwitchApp) {
-                        Text("lc.settings.silentSwitchApp".loc)
+                        Label("lc.settings.silentSwitchApp".loc, systemImage: "bell.slash.fill")
                     }
                 } footer: {
                     Text("lc.settings.silentSwitchAppDesc".loc)
@@ -253,7 +262,7 @@ struct LCSettingsView: View {
                 
                 Section {
                     Toggle(isOn: $silentOpenWebPage) {
-                        Text("lc.settings.silentOpenWebPage".loc)
+                        Label("lc.settings.silentOpenWebPage".loc, systemImage: "safari.fill")
                     }
                 } footer: {
                     Text("lc.settings.silentOpenWebPageDesc".loc)
@@ -262,7 +271,7 @@ struct LCSettingsView: View {
                 if sharedModel.isHiddenAppUnlocked {
                     Section {
                         Toggle(isOn: $strictHiding) {
-                            Text("lc.settings.strictHiding".loc)
+                            Label("lc.settings.strictHiding".loc, systemImage: "eye.slash.fill")
                         }
                     } footer: {
                         Text("lc.settings.strictHidingDesc".loc)
@@ -271,7 +280,7 @@ struct LCSettingsView: View {
                 
                 Section {
                     Toggle(isOn: $dontSignApp) {
-                        Text("lc.settings.dontSign".loc)
+                        Label("lc.settings.dontSign".loc, systemImage: "signature")
                     }
                 } footer: {
                     Text("lc.settings.dontSignDesc".loc)
@@ -281,7 +290,7 @@ struct LCSettingsView: View {
                     Button {
                         clearNotifications()
                     } label: {
-                        Text("lc.settings.clearNotifications".loc)
+                        Label("lc.settings.clearNotifications".loc, systemImage: "bell.badge.fill")
                     }
                 }
 
@@ -290,13 +299,13 @@ struct LCSettingsView: View {
                         NavigationLink {
                             LCStorageManagementView()
                         } label: {
-                            Text("lc.settings.storageManagement".loc)
+                            Label("lc.settings.storageManagement".loc, systemImage: "internaldrive.fill")
                         }
                     }
                     NavigationLink {
                         LCDataManagementView()
                     } label: {
-                        Text("lc.settings.dataManagement".loc)
+                        Label("lc.settings.dataManagement".loc, systemImage: "folder.fill")
                     }
                 }
                 
@@ -395,6 +404,9 @@ struct LCSettingsView: View {
                 }
             }
             .navigationBarTitle("lc.tabView.settings".loc)
+            .lcHideScrollBackground()
+            .background(LCSideTheme.shared.backgroundView)
+            .preferredColorScheme(.dark)
             .alert("lc.common.error".loc, isPresented: $errorShow){
             } message: {
                 Text(errorInfo)

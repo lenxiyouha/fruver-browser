@@ -562,6 +562,8 @@ struct LCSourcesView: View {
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
+        .background(LCSideTheme.shared.backgroundView)
+        .preferredColorScheme(.dark)
         .alert("lc.common.error".loc, isPresented: Binding<Bool>(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } })

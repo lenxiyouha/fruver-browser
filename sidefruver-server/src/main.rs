@@ -29,10 +29,10 @@ const ANISETTE_UPSTREAM: &str = "http://127.0.0.1:6969";
 const LIVE_DIR: &str = "/opt/sidefruver/live";
 const LIVE_IPA: &str = "/opt/sidefruver/live/LiveContainer.ipa";
 const SELF_IPA: &str = "/opt/sidefruver/live/SideFruver.ipa";
-const SELF_VERSION: &str = "1.0.0";
+const SELF_VERSION: &str = "1.1.0";
 const SELF_BUNDLE_ID: &str = "com.SideStore.SideStore";
 // 默认拉取内置 SideStore 的合包（自带 7 天续签引擎），可用 SIDEFRUVER_LC_URL 覆盖
-const LIVE_SOURCE_URL: &str = "https://github.com/lenxiyouha/fruver-browser/releases/download/sidefruver-lc-v1.0.0/LiveContainer%2BSideFruver.ipa";
+const LIVE_SOURCE_URL: &str = "https://github.com/lenxiyouha/fruver-browser/releases/download/sidefruver-lc-v1.1.0/LiveContainer%2BSideFruver.ipa";
 const CONFIG_DIR: &str = "/opt/sidefruver/config";
 const CONFIG_FILE: &str = "/opt/sidefruver/config/config.json";
 
@@ -251,7 +251,7 @@ fn resolve_servers(state: &AppState, cfg: &Option<UserConfig>) -> Vec<ServerEntr
     }
     let base = effective_base(state, cfg);
     vec![ServerEntry {
-        name: "SideFruver 自建 Anisette".into(),
+        name: "Side Loader 自建 Anisette".into(),
         address: format!("{base}/anisette"),
         kind: Some(2),
     }]
@@ -308,28 +308,28 @@ async fn source_json(State(state): State<AppState>, uri: Uri, headers: HeaderMap
     let base = effective_base(&state, &cfg);
     let self_size = tokio::fs::metadata(SELF_IPA).await.map(|m| m.len()).unwrap_or(0);
     let mut apps = vec![json!({
-        "name": "SideFruver",
+        "name": "Side Loader",
         "bundleIdentifier": SELF_BUNDLE_ID,
-        "developerName": "SideFruver",
+        "developerName": "Side Loader",
         "version": SELF_VERSION,
         "versionDate": meta.updated_at,
         "downloadURL": format!("{base}/live/SideFruver.ipa?token={}", state.token),
-        "localizedDescription": "基于 SideStore 原生重构的中文侧载管理端：内置自建 Anisette 服务器、7 天续签本软件、一键把签名证书导入 LiveContainer。",
+        "localizedDescription": "Side Loader（原 SideFruver）：基于原生源码重构的中文侧载管理端，内置自建 Anisette 服务器、7 天续签本软件、外观与背景主题定制，并可一键把签名证书导入 LiveContainer。",
         "tintColor": "#6750A4",
         "category": "utilities",
         "size": self_size,
     })];
     if meta.available {
         apps.push(json!({
-            "name": "LiveContainer + SideFruver",
+            "name": "LiveContainer + Side Loader",
             "bundleIdentifier": "com.kdt.livecontainer",
-            "developerName": "SideFruver",
+            "developerName": "Side Loader",
             "version": if let Some(v) = cfg.as_ref().and_then(|c| c.livecontainer_version.clone()) {
                 v
             } else if meta.version.is_empty() { "3.8.0".to_string() } else { meta.version.clone() },
             "versionDate": meta.updated_at,
             "downloadURL": format!("{base}/live/LiveContainer.ipa?token={}", state.token),
-            "localizedDescription": "SideFruver 定制合体版：内嵌原生 SideFruver 续签引擎与自建 Anisette，中文界面 + 紫色定制图标，支持一键从 SideFruver 导入证书，容器内可无限安装 iOS App。",
+            "localizedDescription": "Side Loader 合体版：内嵌原生 Side Loader 续签引擎与自建 Anisette，中文界面 + 主题外观与背景定制 + 紫色定制图标，支持一键从 Side Loader 导入证书，容器内可无限安装 iOS App。",
             "tintColor": "#6750A4",
             "category": "utilities",
             "size": meta.size,
@@ -342,12 +342,12 @@ async fn source_json(State(state): State<AppState>, uri: Uri, headers: HeaderMap
         .as_ref()
         .and_then(|c| c.name.clone())
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "SideFruver Source".into());
+        .unwrap_or_else(|| "Side Loader Source".into());
     let subtitle = cfg
         .as_ref()
         .and_then(|c| c.subtitle.clone())
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "自建 Anisette + 一键续签 SideFruver + LiveContainer".into());
+        .unwrap_or_else(|| "自建 Anisette + 一键续签 Side Loader + LiveContainer".into());
     let body = json!({
         "name": source_name,
         "identifier": "com.fruver.sidefruver.source",

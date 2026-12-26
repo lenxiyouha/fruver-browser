@@ -76,6 +76,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool
     {
+        // Side Loader：强制使用简体中文
+        UserDefaults.standard.set(["zh-Hans"], forKey: "AppleLanguages")
+        UserDefaults.standard.set("zh_CN", forKey: "AppleLocale")
+
         // navigation bar buttons spacing is too much (so hack it to use minimal spacing)
         // this is swift-5 specific behavior and might change
         // https://stackoverflow.com/a/64988363/11971304
@@ -200,6 +204,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         }
         
         self.setTintColor()
+        SideLoaderUI.applyGlobalAppearance()
         self.prepareImageCache()
 
         SecureValueTransformer.register()        

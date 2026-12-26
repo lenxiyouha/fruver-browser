@@ -99,9 +99,26 @@ final class TabBarController: UITabBarController
         super.viewDidLoad()
         debugLog("[TabBarController] viewDidLoad()")
         
-        let browseNavigationController = self.viewControllers![Tab.browse.rawValue] as! UINavigationController
-        browseNavigationController.tabBarItem.image = UIImage(systemName: "bag")
-        
+        // Side Loader 定制：使用专属标签名称与图标，替换 SideStore 原始样式
+        let sideLoaderTabs: [(title: String, icon: String)] = [
+            ("动态", "newspaper.fill"),
+            ("软件源", "books.vertical.fill"),
+            ("发现", "sparkles"),
+            ("我的应用", "square.stack.3d.up.fill"),
+            ("设置", "gearshape.fill")
+        ]
+        for (index, viewController) in (self.viewControllers ?? []).enumerated() where index < sideLoaderTabs.count
+        {
+            viewController.tabBarItem.title = sideLoaderTabs[index].title
+            viewController.tabBarItem.image = UIImage(systemName: sideLoaderTabs[index].icon)
+            viewController.tabBarItem.selectedImage = UIImage(systemName: sideLoaderTabs[index].icon)
+        }
+        self.tabBar.standardAppearance = SideLoaderUI.makeTabBarAppearance(accent: ThemeManager.shared.primaryColor)
+        if #available(iOS 15.0, *) {
+            self.tabBar.scrollEdgeAppearance = SideLoaderUI.makeTabBarAppearance(accent: ThemeManager.shared.primaryColor)
+        }
+        self.tabBar.tintColor = ThemeManager.shared.primaryColor
+
         let sourcesNavigationController = self.viewControllers![Tab.sources.rawValue] as! UINavigationController
         self.sourcesViewController = sourcesNavigationController.viewControllers.first as? SourcesViewController
         

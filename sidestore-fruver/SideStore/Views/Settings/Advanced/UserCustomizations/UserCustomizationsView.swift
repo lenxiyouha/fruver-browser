@@ -89,7 +89,11 @@ struct UserCustomizationsView: View {
                     
                     NavigationLink(destination: ThemePickerView()) {
                         HStack {
-                            Text("Theme Manager")
+                            Image(systemName: "paintbrush.pointed.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundColor(Color(uiColor: ThemeManager.shared.primaryColor))
+                                .frame(width: 24)
+                            Text("Appearance & Background")
                                 .font(.system(size: 17, weight: .bold))
                                 .foregroundColor(.white)
                             Spacer()
@@ -133,6 +137,10 @@ struct UserCustomizationsView: View {
                         
                         NavigationLink(destination: AnisetteDataView()) {
                             HStack {
+                                Image(systemName: "server.rack")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(Color(uiColor: ThemeManager.shared.primaryColor))
+                                    .frame(width: 24)
                                 Text("Anisette Client Configuration")
                                     .font(.system(size: 17, weight: .bold))
                                     .foregroundColor(.white)
@@ -183,6 +191,10 @@ struct UserCustomizationsView: View {
                     VStack(spacing: 0) {
                         NavigationLink(destination: SideSignConfigurationView()) {
                             HStack {
+                                Image(systemName: "signature")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(Color(uiColor: ThemeManager.shared.primaryColor))
+                                    .frame(width: 24)
                                 Text("SideSign Client Configuration")
                                     .font(.system(size: 17, weight: .bold))
                                     .foregroundColor(.white)
@@ -440,7 +452,7 @@ struct UserCustomizationsView: View {
             .padding(.bottom, 32)
         }
         .background(Color(uiColor: .settingsBackground).ignoresSafeArea())
-        .navigationTitle("User Customizations")
+        .navigationTitle("界面与外观定制")
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.large)
         #endif
@@ -531,8 +543,33 @@ struct UserCustomizationsView: View {
         }
     }
 
+    private func sideLoaderRowIcon(for title: String) -> String {
+        let lowered = title.lowercased()
+        if lowered.contains("anisette") { return "server.rack" }
+        if lowered.contains("certificate") || lowered.contains("cert") { return "checkmark.seal.fill" }
+        if lowered.contains("icon") { return "app.badge.fill" }
+        if lowered.contains("plist") { return "doc.text.fill" }
+        if lowered.contains("entitlement") { return "list.bullet.rectangle.fill" }
+        if lowered.contains("appid") || lowered.contains("app id") { return "number.circle.fill" }
+        if lowered.contains("profile") { return "person.text.rectangle.fill" }
+        if lowered.contains("backup") { return "externaldrive.fill" }
+        if lowered.contains("verif") || lowered.contains("check") { return "checkmark.shield.fill" }
+        if lowered.contains("background") { return "gearshape.2.fill" }
+        if lowered.contains("cellular") || lowered.contains("data") { return "antenna.radiowaves.left.and.right" }
+        if lowered.contains("launch") { return "play.circle.fill" }
+        if lowered.contains("sign") { return "signature" }
+        if lowered.contains("sheet") { return "rectangle.bottomthird.inset.filled" }
+        if lowered.contains("ipa") || lowered.contains("export") { return "square.and.arrow.up.fill" }
+        if lowered.contains("uninstall") || lowered.contains("clear") { return "trash.fill" }
+        return "circle.fill"
+    }
+
     private func toggleRow(title: String, subtitle: String? = nil, isOn: Binding<Bool>) -> some View {
-        HStack {
+        HStack(spacing: 12) {
+            Image(systemName: sideLoaderRowIcon(for: title))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(Color(uiColor: ThemeManager.shared.primaryColor))
+                .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 17, weight: .bold))
@@ -548,7 +585,7 @@ struct UserCustomizationsView: View {
             Spacer()
             Toggle("", isOn: isOn)
                 .labelsHidden()
-                .tint(.green)
+                .tint(Color(uiColor: ThemeManager.shared.primaryColor))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)

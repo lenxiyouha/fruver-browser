@@ -30,10 +30,20 @@ public extension UIColor
     static let refreshYellow = namedColor("RefreshYellow")!
     static let refreshGreen = namedColor("RefreshGreen")!
 
-    static let altBackground = namedColor("Background")!
+    static var altBackground: UIColor {
+        #if WIDGET_EXTENSION
+        return namedColor("Background")!
+        #else
+        return ThemeManager.shared.backgroundColor(fallback: namedColor("Background")!)
+        #endif
+    }
 
     static var settingsBackground: UIColor {
+        #if WIDGET_EXTENSION
         return namedColor("SettingsBackground")!
+        #else
+        return ThemeManager.shared.backgroundColor(fallback: namedColor("SettingsBackground")!)
+        #endif
     }
 
     static var settingsHighlighted: UIColor {
