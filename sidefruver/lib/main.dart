@@ -25,6 +25,15 @@ class Launcher {
       return false;
     }
   }
+
+  /// 通过 iOS 原生文件选择器读取 .p12 / .pfx 证书，返回 Base64
+  static Future<String?> pickCertificate() async {
+    try {
+      return await _channel.invokeMethod<String>('pickCertificate');
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 /// MD3 Expressive 主题
@@ -180,6 +189,7 @@ class _MainShellState extends State<MainShell> {
       HomeTab(config: _config, api: _api, onGo: (i) => setState(() => _index = i)),
       AnisetteTab(config: _config, api: _api, onConfig: updateConfig),
       LiveTab(config: _config, api: _api),
+      RenewTab(config: _config, api: _api),
       SettingsTab(
         config: _config,
         api: _api,
@@ -203,6 +213,8 @@ class _MainShellState extends State<MainShell> {
               selectedIcon: Icon(Icons.key), label: 'Apple ID'),
           NavigationDestination(icon: Icon(Icons.inventory_2_outlined),
               selectedIcon: Icon(Icons.inventory_2), label: 'LiveContainer'),
+          NavigationDestination(icon: Icon(Icons.autorenew_outlined),
+              selectedIcon: Icon(Icons.autorenew), label: '续签'),
           NavigationDestination(icon: Icon(Icons.tune_outlined),
               selectedIcon: Icon(Icons.tune), label: '设置'),
         ],
@@ -884,6 +896,214 @@ class SettingsTab extends StatelessWidget {
         ),
         const SliverToBoxAdapter(child: SizedBox(height: 24)),
       ],
+    );
+  }
+}
+
+/// 续签与证书直导页：把本机 .p12 签名证书直接导入 LiveContainer，并引导完成 7 天续签
+class RenewTab extends StatefulWidget {
+  final AppConfig config;
+  final ApiService api;
+  const RenewTab({super.key, required this.config, required this.api});
+
+  @override
+  State<RenewTab> createState() => _RenewTabState();
+}
+
+class _RenewTabState extends State<RenewTab> {
+  String? _certBase64;
+  String? _certName;
+  final _pwdCtrl = TextEditingController();
+  bool _busy = false;
+  String _msg = '';
+
+  @override
+  void dispose() {
+    _pwdCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickCert() async {
+    setState(() { _msg = ''; });
+    final b64 = await Launcher.pickCertificate();
+    if (b64 == null || b64.isEmpty) {
+      setState(() { _msg = '未选择证书文件'; });
+      return;
+    }
+    setState(() {
+      _certBase64 = b64;
+      _certName = '已读取签名证书（Base64 ${b64.length} 字符）';
+      _msg = '证书已就绪，请输入证书密码后点击「导入到 LiveContainer」';
+    });
+  }
+
+  Future<void> _importToLiveContainer() async {
+    final cert = _certBase64;
+    if (cert == null || cert.isEmpty) {
+      setState(() { _msg = '请先选择 .p12 / .pfx 证书文件'; });
+      return;
+    }
+    final pwd = _pwdCtrl.text;
+    // LiveContainer 3.8.0 原生支持 livecontainer://certificate?cert=<BASE64>&password=<PWD>
+    final url = 'livecontainer://certificate?cert=${Uri.encodeComponent(cert)}'
+        '&password=${Uri.encodeComponent(pwd)}';
+    final ok = await Launcher.openUrl(url);
+    setState(() {
+      _msg = ok
+          ? '已唤起 LiveContainer 导入证书，若未自动跳转请确认已安装 LiveContainer+SideStore'
+          : '无法打开 LiveContainer，请先安装 LiveContainer+SideStore 合包';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+            child: Text('7 天续签', style: Theme.of(context).textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w800)),
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            child: Text('由内置 SideStore 续签引擎 + 自建 Anisette 服务器完成免费 Apple ID 的 7 天刷新；'
+                '并可将签名证书直接从 SideFruver 导入 LiveContainer。',
+                style: TextStyle(color: cs.onSurfaceVariant, height: 1.5)),
+          ),
+        ),
+        // 证书直导
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Md3Card(
+              child: Padding(
+                padding: const EdgeInsets.all(22),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(color: cs.primaryContainer, borderRadius: BorderRadius.circular(20)),
+                        child: Icon(Icons.badge_rounded, color: cs.onPrimaryContainer, size: 26),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('从 SideFruver 导入证书', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                        Text('p12 证书直传 LiveContainer', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                      ])),
+                    ]),
+                    const SizedBox(height: 20),
+                    FilledButton.tonalIcon(
+                      onPressed: _pickCert,
+                      icon: const Icon(Icons.folder_open_rounded),
+                      label: const Text('选择 .p12 / .pfx 签名证书'),
+                    ),
+                    if (_certName != null) ...[
+                      const SizedBox(height: 12),
+                      Row(children: [
+                        Icon(Icons.check_circle, size: 16, color: cs.primary),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(_certName!, style: TextStyle(fontSize: 12, color: cs.primary))),
+                      ]),
+                    ],
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _pwdCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(hintText: '证书密码（无密码可留空）'),
+                    ),
+                    const SizedBox(height: 14),
+                    FilledButton.icon(
+                      onPressed: _busy ? null : () async {
+                        setState(() { _busy = true; });
+                        await _importToLiveContainer();
+                        setState(() { _busy = false; });
+                      },
+                      icon: const Icon(Icons.move_to_inbox_rounded),
+                      label: const Text('导入到 LiveContainer'),
+                    ),
+                    if (_msg.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(_msg, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        // 续签引导
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+            child: Md3Card(
+              child: Padding(
+                padding: const EdgeInsets.all(22),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('续签步骤', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 14),
+                    _step('1', '安装服务器提供的「LiveContainer + SideStore」合包（已内置续签引擎）'),
+                    _step('2', '打开 LiveContainer → 左上角 SideStore → 设置 → Anisette Servers 填写下方地址'),
+                    _step('3', '用你的免费 Apple ID 登录，在 My Apps 点击「7 DAYS」即可完成续签'),
+                    _step('4', '如需在 LiveContainer 免 JIT 运行 App：设置 → 从 SideStore 导入证书，或用上方证书直导'),
+                    const SizedBox(height: 16),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(color: cs.surfaceContainerHighest, borderRadius: BorderRadius.circular(18)),
+                      child: SelectableText(widget.config.anisetteUrl,
+                          style: TextStyle(fontFamily: 'monospace', fontSize: 13, color: cs.primary)),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(children: [
+                      Expanded(child: FilledButton.tonalIcon(
+                        onPressed: () async {
+                          await Launcher.copyText(widget.config.anisetteUrl);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已复制 Anisette 地址')));
+                          }
+                        },
+                        icon: const Icon(Icons.copy),
+                        label: const Text('复制 Anisette'),
+                      )),
+                    ]),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: () => Launcher.openUrl(widget.config.sourceUrl),
+                      icon: const Icon(Icons.get_app_rounded),
+                      label: const Text('打开软件源安装合包'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SliverToBoxAdapter(child: SizedBox(height: 24)),
+      ],
+    );
+  }
+
+  Widget _step(String n, String text) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(
+          width: 24, height: 24,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: cs.primaryContainer, shape: BoxShape.circle),
+          child: Text(n, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: cs.onPrimaryContainer)),
+        ),
+        const SizedBox(width: 12),
+        Expanded(child: Text(text, style: TextStyle(height: 1.45, color: cs.onSurfaceVariant, fontSize: 13))),
+      ]),
     );
   }
 }

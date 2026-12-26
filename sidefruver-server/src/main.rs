@@ -5,13 +5,17 @@
 //! - 统一 token 鉴权（可选）
 use axum::{
     body::{to_bytes, Body, Bytes},
-    extract::State,
+    extract::{
+        ws::{Message as WsMessage, WebSocketUpgrade},
+        State,
+    },
     http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{any, get, post},
     Json, Router,
 };
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
+use tokio_tungstenite::{connect_async, tungstenite::Message as TungMessage};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::HashMap, env, fs, path::PathBuf, sync::Arc, time::Duration};
@@ -22,7 +26,8 @@ const DEFAULT_PORT: u16 = 8898;
 const ANISETTE_UPSTREAM: &str = "http://127.0.0.1:6969";
 const LIVE_DIR: &str = "/opt/sidefruver/live";
 const LIVE_IPA: &str = "/opt/sidefruver/live/LiveContainer.ipa";
-const LIVE_SOURCE_URL: &str = "https://github.com/LiveContainer/LiveContainer/releases/latest/download/LiveContainer.ipa";
+// 默认拉取内置 SideStore 的合包（自带 7 天续签引擎），可用 SIDEFRUVER_LC_URL 覆盖
+const LIVE_SOURCE_URL: &str = "https://github.com/LiveContainer/LiveContainer/releases/latest/download/LiveContainer%2BSideStore.ipa";
 
 #[derive(Clone)]
 struct AppState {
@@ -94,7 +99,7 @@ async fn main() {
         .route("/anisette/", any(anisette_proxy))
         .route("/anisette/v3/client_info", any(anisette_proxy))
         .route("/anisette/v3/get_headers", any(anisette_proxy))
-        .route("/anisette/v3/provisioning_session", any(anisette_proxy))
+        .route("/anisette/v3/provisioning_session", any(anisette_ws))
         .with_state(state);
 
     let addr = format!("0.0.0.0:{port}");
@@ -160,13 +165,13 @@ async fn source_json(State(state): State<AppState>, uri: Uri, headers: HeaderMap
         "website": "https://github.com/LiveContainer/LiveContainer",
         "subtitle": "自建 Anisette + LiveContainer 一键安装",
         "apps": [{
-            "name": "LiveContainer",
+            "name": "LiveContainer + SideStore",
             "bundleIdentifier": "com.kdt.livecontainer",
             "developerName": "LiveContainer Team",
-            "version": if meta.version.is_empty() { "nightly" } else { &meta.version },
+            "version": if meta.version.is_empty() { "3.8.0" } else { &meta.version },
             "versionDate": meta.updated_at,
-            "downloadURL": format!("{base}/live/LiveContainer.ipa"),
-            "localizedDescription": "在容器内运行多个 iOS App，无需占用额外侧载名额。",
+            "downloadURL": format!("{base}/live/LiveContainer.ipa?token={}", state.token),
+            "localizedDescription": "内置 SideStore 续签引擎，配合自建 Anisette 服务器实现免费 Apple ID 7 天自动续签；可在容器内运行多个 iOS App，无需占用额外侧载名额。",
             "tintColor": "#6750A4",
             "category": "utilities",
             "size": meta.size,
@@ -210,9 +215,10 @@ async fn refresh_live(State(state): State<AppState>, uri: Uri, headers: HeaderMa
 
 async fn pull_livecontainer(state: &AppState) -> Result<LiveMeta, String> {
     let tmp = "/opt/sidefruver/live/LiveContainer.ipa.tmp";
+    let url = env::var("SIDEFRUVER_LC_URL").unwrap_or_else(|_| LIVE_SOURCE_URL.into());
     let resp = state
         .http
-        .get(LIVE_SOURCE_URL)
+        .get(&url)
         .send()
         .await
         .map_err(|e| format!("download start: {e}"))?;
@@ -295,6 +301,8 @@ async fn save_meta(meta: &LiveMeta) {
 }
 
 /// 透传 Anisette 请求到本机 Rust anisette-server-rs
+/// 注意：SideStore / AltStore 等标准 V3 客户端使用无 query 的 base URL，无法携带自定义 token，
+/// 且 anisette 头不含 Apple ID 凭据，因此本组路由不强制 token 校验。
 async fn anisette_proxy(
     State(state): State<AppState>,
     method: Method,
@@ -302,9 +310,6 @@ async fn anisette_proxy(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    if !auth_ok(&state, &uri, &headers) {
-        return unauthorized();
-    }
     let mut qp: HashMap<String, String> = HashMap::new();
     for part in uri.query().unwrap_or("").split('&').filter(|s| !s.is_empty()) {
         if let Some((k, v)) = part.split_once('=') {
@@ -313,7 +318,8 @@ async fn anisette_proxy(
     }
     qp.entry("backend".into()).or_insert_with(|| state.backend.clone());
     let path = uri.path().trim_start_matches("/anisette");
-    let target = format!("{ANISETTE_UPSTREAM}{}?{}", path,
+    let path = if path.is_empty() { "/" } else { path };
+    let target = format!("{ANISETTE_UPSTREAM}{path}?{}",
         qp.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&"));
 
     let mut req = state.http.request(method, &target);
@@ -342,4 +348,73 @@ async fn anisette_proxy(
         }
         Err(e) => (StatusCode::BAD_GATEWAY, format!("anisette unreachable: {e}")).into_response(),
     }
+}
+
+/// V3 provisioning_session 是 WebSocket，需要双向帧转发（SideStore 首次配置设备身份时使用）
+async fn anisette_ws(
+    State(state): State<AppState>,
+    ws: WebSocketUpgrade,
+    uri: Uri,
+) -> Response {
+    let mut qp: HashMap<String, String> = HashMap::new();
+    for part in uri.query().unwrap_or("").split('&').filter(|s| !s.is_empty()) {
+        if let Some((k, v)) = part.split_once('=') {
+            if k != "token" { qp.insert(k.to_string(), v.to_string()); }
+        }
+    }
+    qp.entry("backend".into()).or_insert_with(|| state.backend.clone());
+    let query = qp.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&");
+    let upstream = format!("ws://127.0.0.1:6969/v3/provisioning_session?{query}");
+    ws.on_upgrade(move |client| async move {
+        let (mut upstream_ws, _) = match connect_async(&upstream).await {
+            Ok(pair) => pair,
+            Err(e) => {
+                eprintln!("anisette ws upstream connect failed: {e}");
+                return;
+            }
+        };
+        let (mut client_tx, mut client_rx) = client.split();
+        loop {
+            tokio::select! {
+                msg = client_rx.next() => {
+                    match msg {
+                        Some(Ok(WsMessage::Text(t))) => {
+                            if upstream_ws.send(TungMessage::Text(t.into())).await.is_err() { break; }
+                        }
+                        Some(Ok(WsMessage::Binary(b))) => {
+                            if upstream_ws.send(TungMessage::Binary(b.into())).await.is_err() { break; }
+                        }
+                        Some(Ok(WsMessage::Ping(b))) => {
+                            if upstream_ws.send(TungMessage::Ping(b.into())).await.is_err() { break; }
+                        }
+                        Some(Ok(WsMessage::Pong(b))) => {
+                            if upstream_ws.send(TungMessage::Pong(b.into())).await.is_err() { break; }
+                        }
+                        Some(Ok(WsMessage::Close(_))) | None => { break; }
+                        Some(Err(_)) => break,
+                        _ => {}
+                    }
+                }
+                msg = upstream_ws.next() => {
+                    match msg {
+                        Some(Ok(TungMessage::Text(t))) => {
+                            if client_tx.send(WsMessage::Text(t.to_string())).await.is_err() { break; }
+                        }
+                        Some(Ok(TungMessage::Binary(b))) => {
+                            if client_tx.send(WsMessage::Binary(b.to_vec())).await.is_err() { break; }
+                        }
+                        Some(Ok(TungMessage::Ping(b))) => {
+                            if client_tx.send(WsMessage::Ping(b.to_vec())).await.is_err() { break; }
+                        }
+                        Some(Ok(TungMessage::Pong(b))) => {
+                            if client_tx.send(WsMessage::Pong(b.to_vec())).await.is_err() { break; }
+                        }
+                        Some(Ok(TungMessage::Close(_))) | None => { break; }
+                        Some(Err(_)) => break,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    })
 }

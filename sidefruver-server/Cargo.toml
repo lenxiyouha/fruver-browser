@@ -5,12 +5,13 @@ edition = "2021"
 description = "SideFruver backend: Anisette (Rust) reverse proxy + LiveContainer one-click source"
 
 [dependencies]
-axum = "0.7"
+axum = { version = "0.7", features = ["ws"] }
 tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 futures-util = "0.3"
+tokio-tungstenite = { version = "0.30.0", features = ["connect"] }
 
 [profile.release]
 opt-level = 3
