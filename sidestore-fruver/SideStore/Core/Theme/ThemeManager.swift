@@ -250,7 +250,7 @@ public final class ThemeManager: ObservableObject {
         filter.setValue(clamped, forKey: kCIInputImageKey)
         filter.setValue(radius, forKey: kCIInputRadiusKey)
         guard let output = filter.outputImage?.cropped(to: ciImage.extent) else { return image }
-        let context = CIContext(options: [.useSoftwareRenderer: false])
+        let context = CIContext()
         guard let cgImage = context.createCGImage(output, from: ciImage.extent) else { return image }
         return UIImage(cgImage: cgImage, scale: image.scale, orientation: image.imageOrientation)
     }
@@ -343,7 +343,7 @@ public enum SideLoaderUI {
             guard let windowScene = scene as? UIWindowScene else { continue }
             result.append(contentsOf: windowScene.windows)
         }
-        if result.isEmpty, let keyWindow = UIApplication.shared.alt_shared?.alt_keyWindow {
+        if result.isEmpty, let keyWindow = UIApplication.alt_shared?.alt_keyWindow {
             result.append(keyWindow)
         }
         return result
