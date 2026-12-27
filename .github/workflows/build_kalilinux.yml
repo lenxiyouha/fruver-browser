@@ -38,7 +38,7 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          brew install llvm lld ninja libarchive gnu-tar
+          brew install llvm lld ninja libarchive gnu-tar xz
           pip3 install --break-system-packages meson pillow
           echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
 
