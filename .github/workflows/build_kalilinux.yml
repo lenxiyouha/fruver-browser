@@ -104,7 +104,10 @@ jobs:
           mkdir -p "$T/root"
           curl -fsSL --retry 3 --retry-delay 3 -o "$T/kali-minimal.tar.xz" "https://kali.download/nethunter-images/current/rootfs/kali-nethunter-rootfs-minimal-arm64.tar.xz"
           xz -t "$T/kali-minimal.tar.xz"
-          tar -xJf "$T/kali-minimal.tar.xz" -C "$T/root" --strip-components=1
+          # Device nodes under dev/ cannot be created as the runner user; the app
+          # creates /dev/null, /dev/console, /dev/ptmx, ... itself at boot.
+          tar -xJf "$T/kali-minimal.tar.xz" -C "$T/root" --strip-components=1 --exclude 'dev/*' --exclude '*/dev/*'
+          mkdir -p "$T/root/dev"
           python3 - "$T/root" <<'PYEOF'
           import os, re, shutil, sys
           root = sys.argv[1]
