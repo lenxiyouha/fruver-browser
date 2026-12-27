@@ -1,0 +1,227 @@
+name: Build Kali Linux IPA
+
+# 基于 iSH-AOK (builds/iSH-AOK_578) 源码编译 Kali Linux 终端 App：
+#   - 首次启动自动导入内置 Kali Linux 2026.4 (arm64) 根文件系统（不再进入空的 AOK Native 根）
+#   - 默认使用 Kali 深蓝主题 + Kali 蓝强调色、Kali 应用图标、中文等宽字体 Sarasa Term SC（含 ㉿ 字形）
+#   - 根文件系统使用 Kali 官方 nethunter minimal arm64 rootfs，默认 root 登录 bash + Kali 双行提示符
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - name: Check out build helpers
+        uses: actions/checkout@v4
+
+      - name: Check out AOK-Workstation (builds/iSH-AOK_578)
+        uses: actions/checkout@v4
+        with:
+          repository: emkey1/AOK-Workstation
+          ref: builds/iSH-AOK_578
+          path: aok
+          submodules: true
+
+      - name: Check out smallclue's openssh, nextvi and libgit2
+        run: git -C aok/deps/smallclue submodule update --init third-party/openssh third-party/nextvi third-party/libgit2
+
+      - name: Select newest available Xcode
+        run: |
+          LATEST_XCODE=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)
+          echo "Selecting $LATEST_XCODE"
+          sudo xcode-select -s "$LATEST_XCODE"
+          xcodebuild -version
+
+      - name: Install build dependencies
+        run: |
+          brew install llvm lld ninja libarchive gnu-tar
+          pip3 install --break-system-packages meson pillow
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+
+      - name: Install Rust iOS target
+        run: rustup target add aarch64-apple-ios
+
+      - name: Build hterm_all.js
+        working-directory: aok/deps/libapps/hterm
+        run: python3 bin/mkdist
+
+      - name: Patch tools/meson.build for Apple Silicon Homebrew
+        working-directory: aok
+        run: |
+          python3 - <<'PYEOF'
+          import re, pathlib
+          p = pathlib.Path("tools/meson.build")
+          old = p.read_text()
+          pattern = re.compile(
+              r"    libarchive_lib = cc\.find_library\('archive', dirs: \['/usr/local/opt/libarchive/lib'\], required: false\)\n"
+              r"    if not libarchive_lib\.found\(\)\n"
+              r"        libarchive_lib = cc\.find_library\('archive', dirs: \['/opt/homebrew/opt/libarchive/lib'\], required: false\)\n"
+              r"    endif\n"
+              r"    if libarchive_lib\.found\(\)\n"
+              r"        libarchive = declare_dependency\(dependencies: \[libarchive_lib\], include_directories: include_directories\(\['/usr/local/opt/libarchive/include'\]\)\)\n"
+              r"    endif\n"
+          )
+          new = (
+              "    libarchive_prefix = '/usr/local/opt/libarchive'\n"
+              "    libarchive_lib = cc.find_library('archive', dirs: [libarchive_prefix + '/lib'], required: false)\n"
+              "    if not libarchive_lib.found()\n"
+              "        libarchive_prefix = '/opt/homebrew/opt/libarchive'\n"
+              "        libarchive_lib = cc.find_library('archive', dirs: [libarchive_prefix + '/lib'], required: false)\n"
+              "    endif\n"
+              "    if libarchive_lib.found()\n"
+              "        libarchive = declare_dependency(dependencies: [libarchive_lib], include_directories: include_directories([libarchive_prefix + '/include']))\n"
+              "    endif\n"
+          )
+          if pattern.search(old):
+              p.write_text(pattern.sub(new, old))
+              print("patched tools/meson.build for Apple Silicon Homebrew")
+          else:
+              print("tools/meson.build already has the fix, no patch needed")
+          PYEOF
+
+      - name: Configure deps/dash
+        working-directory: aok
+        run: |
+          if [ -f deps/dash/src/aok_mksignames.c ]; then
+            cd deps/dash && ../../tools/configure-dash.sh --quiet
+          fi
+
+      - name: Apply Kali patch and icon artwork
+        run: |
+          git -C aok apply "$GITHUB_WORKSPACE/kalilinux-build/build.patch"
+          python3 kalilinux-build/apply_icons.py "$GITHUB_WORKSPACE/aok"
+          git -C aok diff --stat
+
+      - name: Download and prepare Kali Linux rootfs
+        run: |
+          set -euo pipefail
+          T="$RUNNER_TEMP/kali-rootfs"
+          rm -rf "$T"
+          mkdir -p "$T/root"
+          curl -fsSL --retry 3 --retry-delay 3 -o "$T/kali-minimal.tar.xz" "https://kali.download/nethunter-images/current/rootfs/kali-nethunter-rootfs-minimal-arm64.tar.xz"
+          xz -t "$T/kali-minimal.tar.xz"
+          tar -xJf "$T/kali-minimal.tar.xz" -C "$T/root" --strip-components=1
+          python3 - "$T/root" <<'PYEOF'
+          import os, re, shutil, sys
+          root = sys.argv[1]
+
+          # root 登录 shell 用 bash（iSH-AOK 默认启动命令为 /bin/login -f root）
+          passwd = os.path.join(root, "etc/passwd")
+          s = open(passwd, encoding="utf-8").read()
+          s2 = re.sub(r"^root:x:0:0:root:/root:[^\n]*$", "root:x:0:0:root:/root:/usr/bin/bash", s, count=1, flags=re.M)
+          assert s2 != s, "root passwd entry not found"
+          open(passwd, "w", encoding="utf-8").write(s2)
+
+          # 交互式登录 bash 读取 ~/.bashrc，才会出现 Kali 的彩色双行提示符（含 ㉿）
+          bashrc = os.path.join(root, "root/.bashrc")
+          if not os.path.exists(bashrc):
+              shutil.copyfile(os.path.join(root, "etc/skel/.bashrc"), bashrc)
+          with open(os.path.join(root, "root/.bash_profile"), "w", encoding="utf-8") as f:
+              f.write('# Load the Kali interactive bash configuration (prompt, colours, aliases).\n'
+                      'if [ -f "$HOME/.bashrc" ]; then\n'
+                      '    . "$HOME/.bashrc"\n'
+                      'fi\n')
+
+          def write_file(rel, text):
+              p = os.path.join(root, rel)
+              if os.path.islink(p):
+                  os.remove(p)
+              os.makedirs(os.path.dirname(p), exist_ok=True)
+              with open(p, "w", encoding="utf-8") as f:
+                  f.write(text)
+
+          write_file("etc/hostname", "kali\n")
+          write_file("etc/resolv.conf", "nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 1.1.1.1\n")
+          write_file("etc/default/locale", "LANG=C.UTF-8\n")
+          write_file("etc/profile.d/00-kali-locale.sh", '[ -n "${LANG:-}" ] || export LANG=C.UTF-8\n')
+          env = os.path.join(root, "etc/environment")
+          s = open(env, encoding="utf-8").read() if os.path.exists(env) else ""
+          if "LANG=" not in s:
+              if s and not s.endswith("\n"):
+                  s += "\n"
+              write_file("etc/environment", s + "LANG=C.UTF-8\n")
+          hush = os.path.join(root, "root/.hushlogin")
+          if os.path.exists(hush):
+              os.remove(hush)
+          print("rootfs patched: root shell bash, hostname kali, DNS + UTF-8 locale")
+          PYEOF
+          (cd "$T/root" && COPYFILE_DISABLE=1 gtar --owner=0 --group=0 --numeric-owner --no-xattrs -cf - . | xz -T0 -6 -c > "$RUNNER_TEMP/kali-linux-arm64.tar.xz")
+          xz -t "$RUNNER_TEMP/kali-linux-arm64.tar.xz"
+          ls -lh "$RUNNER_TEMP/kali-linux-arm64.tar.xz"
+          tar -xJOf "$RUNNER_TEMP/kali-linux-arm64.tar.xz" ./etc/passwd | grep '^root:'
+
+      - name: Download terminal fonts
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fonts"
+          for f in SarasaTermSC-Regular.ttf SarasaTermSC-Bold.ttf; do
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/fonts/$f" "https://github.com/lenxiyouha/fruver-browser/releases/download/kalilinux-assets/$f"
+          done
+          ls -lh "$RUNNER_TEMP/fonts"
+
+      - name: Build unsigned .app
+        working-directory: aok
+        env:
+          HELIX_DISABLE_AUTO_GRAMMAR_BUILD: 1
+        run: |
+          xcodebuild build \
+            -project iSH-AOK.xcodeproj \
+            -scheme iSH-AOK \
+            -configuration Release \
+            -arch arm64 -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            AOK_REFUSE_LOCKDOWN=NO
+
+      - name: Assemble Kali Linux app bundle
+        working-directory: aok
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release-iphoneos/iSH-AOK.app"
+          test -d "$APP"
+          rm -f "$APP"/alpine-minirootfs-*.tar.xz "$APP"/devuan-minirootfs-*.tar.xz
+          cp "$RUNNER_TEMP/kali-linux-arm64.tar.xz" "$APP/"
+          cp "$RUNNER_TEMP/fonts/SarasaTermSC-Regular.ttf" "$RUNNER_TEMP/fonts/SarasaTermSC-Bold.ttf" "$APP/"
+          python3 - "$APP" <<'PYEOF'
+          import glob, os, plistlib, sys
+          app = sys.argv[1]
+          for p in glob.glob(os.path.join(app, "PlugIns", "*.appex", "Info.plist")):
+              d = plistlib.load(open(p, "rb"))
+              d["CFBundleIdentifier"] = "top.indexd.kalilinux.FileProvider"
+              d["CFBundleDisplayName"] = "Kali Linux"
+              d["CFBundleName"] = "Kali Linux FileProvider"
+              d["CFBundleShortVersionString"] = "2026.4"
+              d["CFBundleVersion"] = "600"
+              plistlib.dump(d, open(p, "wb"), fmt=plistlib.FMT_BINARY)
+          d = plistlib.load(open(os.path.join(app, "Info.plist"), "rb"))
+          for k in ["CFBundleIdentifier", "CFBundleDisplayName", "CFBundleName", "CFBundleShortVersionString", "CFBundleVersion", "UIAppFonts"]:
+              print(k, "=", d.get(k))
+          assert d.get("CFBundleIdentifier") == "top.indexd.kalilinux"
+          assert d.get("CFBundleDisplayName") == "Kali Linux"
+          assert "SarasaTermSC-Regular.ttf" in (d.get("UIAppFonts") or [])
+          for name in ["SarasaTermSC-Regular.ttf", "SarasaTermSC-Bold.ttf", "kali-linux-arm64.tar.xz"]:
+              assert os.path.exists(os.path.join(app, name)), name
+          print("bundle assembled")
+          PYEOF
+          ./tools/adhoc-sign-app.sh "$APP"
+
+      - name: Package IPA
+        working-directory: aok
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release-iphoneos/iSH-AOK.app"
+          rm -rf Payload KaliLinux-2026.4.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qr "KaliLinux-2026.4.ipa" Payload
+          ls -lh "KaliLinux-2026.4.ipa"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kalilinux-ipa
+          path: aok/KaliLinux-2026.4.ipa

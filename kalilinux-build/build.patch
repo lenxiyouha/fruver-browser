@@ -1,0 +1,293 @@
+diff --git a/app/AppDelegate.m b/app/AppDelegate.m
+index 3aacea0..03cec73 100644
+--- a/app/AppDelegate.m
++++ b/app/AppDelegate.m
+@@ -594,6 +594,8 @@ static UINavigationController *CreateAboutNavigationController(BOOL recoveryMode
+     // tests/workspace/restore_test.sh's remote control; inert without
+     // ISH_WORKSPACE_TEST=1 in the environment.
+     ISHWorkspaceTestHooksStart();
++    // Kali blue accent for controls across the app (switches, buttons, links).
++    UIView.appearance.tintColor = [UIColor colorWithRed:0x36 / 255.0 green:0x7B / 255.0 blue:0xF0 / 255.0 alpha:1.0];
+     [ISHDiagnosticsStore recordLaunchStage:@"application.didFinishLaunching"
+                                    details:launchOptions.count != 0 ? @{@"launchOptions": launchOptions.description} : nil];
+     [ISHDiagnosticsStore recordBreadcrumb:@"application.didFinishLaunching"
+diff --git a/app/Base.lproj/LaunchScreen.storyboard b/app/Base.lproj/LaunchScreen.storyboard
+index fee346a..e8237d2 100644
+--- a/app/Base.lproj/LaunchScreen.storyboard
++++ b/app/Base.lproj/LaunchScreen.storyboard
+@@ -17,7 +17,7 @@
+                         <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                         <viewLayoutGuide key="safeArea" id="6Tk-OE-BBY"/>
+-                        <color key="backgroundColor" systemColor="systemBackgroundColor"/>
++                        <color key="backgroundColor" red="0.039215686" green="0.058823529" blue="0.117647059" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                     </view>
+                 </viewController>
+                 <placeholder placeholderIdentifier="IBFirstResponder" id="iYj-Kq-Ea1" userLabel="First Responder" sceneMemberID="firstResponder"/>
+diff --git a/app/Info.plist b/app/Info.plist
+index ea6bb16..82ecb9b 100644
+--- a/app/Info.plist
++++ b/app/Info.plist
+@@ -5,7 +5,7 @@
+ 	<key>CFBundleDevelopmentRegion</key>
+ 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+ 	<key>CFBundleDisplayName</key>
+-	<string>Workstation</string>
++	<string>Kali Linux</string>
+ 	<!-- Root filesystem archives: Files’ Share and another app’s “Open in”
+ 	     list the app for these, and an archive handed over that way is
+ 	     offered for import as a new filesystem (SceneDelegate.m,
+@@ -40,17 +40,17 @@
+ 	<key>CFBundleExecutable</key>
+ 	<string>$(EXECUTABLE_NAME)</string>
+ 	<key>CFBundleIdentifier</key>
+-	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
++	<string>top.indexd.kalilinux</string>
+ 	<key>CFBundleInfoDictionaryVersion</key>
+ 	<string>6.0</string>
+ 	<key>CFBundleName</key>
+-	<string>$(PRODUCT_NAME)</string>
++	<string>Kali Linux</string>
+ 	<key>CFBundlePackageType</key>
+ 	<string>APPL</string>
+ 	<key>CFBundleShortVersionString</key>
+-	<string>$(MARKETING_VERSION)</string>
++	<string>2026.4</string>
+ 	<key>CFBundleVersion</key>
+-	<string>$(CURRENT_PROJECT_VERSION)</string>
++	<string>600</string>
+ 	<!-- Export compliance. The app carries encryption that is not the
+ 	     operating system’s. OpenSSH is configured without OpenSSL and falls
+ 	     back to its own ChaCha20-Poly1305 and Ed25519 (meson.build:820-832);
+@@ -211,6 +211,11 @@
+ 		<string>location</string>
+ 		<string>audio</string>
+ 	</array>
++	<key>UIAppFonts</key>
++	<array>
++		<string>SarasaTermSC-Regular.ttf</string>
++		<string>SarasaTermSC-Bold.ttf</string>
++	</array>
+ 	<key>UIFileSharingEnabled</key>
+ 	<true/>
+ 	<key>UILaunchStoryboardName</key>
+diff --git a/app/Roots.m b/app/Roots.m
+index cfea0bf..4e926a1 100644
+--- a/app/Roots.m
++++ b/app/Roots.m
+@@ -268,70 +268,23 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *gOfferedRootChoices;
+ 
+ static NSArray<NSDictionary<NSString *, NSString *> *> *BuildRootChoices(void) {
+     NSMutableArray<NSDictionary<NSString *, NSString *> *> *mutableChoices = [@[
+-            // Bundled-in-the-app choices (arm64 guests -- the only architecture
+-            // still shipped in the IPA); every download-backed choice comes from
+-            // the rootfs-manifest submodule instead (loaded below).
+-            // RootsTableViewController groups these by kBundledRootFamilyKey
+-            // (one row per distro, architecture picked as a sub-choice) and
+-            // splits into "Official Distributions" / "Community Distributions"
+-            // table sections along kBundledRootTierKey.
+-            @{
+-                // The same image, identifier and import name as the
+-                // manifest's download entry, which older app versions keep
+-                // using; BuildRootChoices drops that entry here, so the
+-                // bundled copy is the only one this build offers.
+-                kBundledRootIdentifierKey: @"alpine3242aarch64",
+-                kBundledRootDisplayNameKey: @"Alpine 3.24.2 (aarch64)",
+-                kBundledRootArchiveNameKey: @"alpine-minirootfs-3.24.2-aarch64",
+-                // Native AArch64 guest (same-architecture dispatch on Apple
+-                // silicon — see aarch64_guest_plan.md).
+-                kBundledRootImportNameKey: @"Alpine3.24.2-aarch64",
+-                kBundledRootInitialWindowKey: @"session-shell",
+-                kBundledRootGuestABIKey: @"arm64",
+-                kBundledRootFamilyKey: @"alpine3242",
+-                kBundledRootFamilyDisplayNameKey: @"Alpine 3.24.2",
+-                kBundledRootTierKey: kBundledRootTierOfficial,
+-            },
+-            @{
+-                // Bundled until 3.24.2 replaced it: no longer shipped, so
+-                // not offered, but roots imported from it still match it.
+-                kBundledRootIdentifierKey: @"alpine3233arm64",
+-                kBundledRootDisplayNameKey: @"Alpine3.23.3(arm64)",
+-                kBundledRootArchiveNameKey: @"alpine-minirootfs-3.23.3-aarch64",
+-                kBundledRootImportNameKey: @"Alpine3.23.3-arm64",
+-                kBundledRootInitialWindowKey: @"session-shell",
+-                kBundledRootGuestABIKey: @"arm64",
+-                kBundledRootFamilyKey: @"alpine3233",
+-                kBundledRootFamilyDisplayNameKey: @"Alpine 3.23.3",
+-                kBundledRootTierKey: kBundledRootTierOfficial,
+-                kBundledRootLegacyKey: @"1",
+-            },
+-            @{
+-                // Native mode: no distribution at all. Nothing to download or
+-                // unpack -- importing it creates an empty filesystem, and the
+-                // kernel links /bin and /usr/bin into /AOK/native at every
+-                // boot. Bundled in the sense that matters (no download), and
+-                // what a fresh install boots (provisionNativeRootIfEmpty): the
+-                // app opens on a shell, and Boot Images adds a distribution.
+-                kBundledRootIdentifierKey: @"aoknative",
+-                kBundledRootDisplayNameKey: @"AOK-Workstation Native (no distribution)",
+-                kBundledRootImportNameKey: @"AOK-Native",
+-                kBundledRootInitialWindowKey: @"session-shell",
+-                kBundledRootGuestABIKey: @"arm64",
+-                kBundledRootKindKey: kRootKindNative,
+-                kBundledRootFamilyKey: @"aoknative",
+-                kBundledRootFamilyDisplayNameKey: @"AOK-Workstation Native",
+-                kBundledRootTierKey: kBundledRootTierOfficial,
+-            },
++            // Bundled-in-the-app choice: Kali Linux (arm64). The AOK-Workstation
++            // Native root and the Alpine/Devuan bundled images are deliberately
++            // not offered here: this build opens straight into Kali Linux, with
++            // a working apt, instead of an empty native shell whose apt only
++            // points at a Devuan "companion" filesystem.
+             @{
++                // Same identifier as the manifest's devuan6arm64 entry, so that
++                // download entry is dropped from the picker (the bundled Kali
++                // image below is the only one offered for it).
+                 kBundledRootIdentifierKey: @"devuan6arm64",
+-                kBundledRootDisplayNameKey: @"Devuan 6 (excalibur, arm64)",
+-                kBundledRootArchiveNameKey: @"devuan-minirootfs-6.0-aarch64",
+-                kBundledRootImportNameKey: @"Devuan6-arm64",
++                kBundledRootDisplayNameKey: @"Kali Linux 2026.4 (arm64)",
++                kBundledRootArchiveNameKey: @"kali-linux-arm64",
++                kBundledRootImportNameKey: @"Kali-arm64",
+                 kBundledRootInitialWindowKey: @"session-shell",
+                 kBundledRootGuestABIKey: @"arm64",
+-                kBundledRootFamilyKey: @"devuan6",
+-                kBundledRootFamilyDisplayNameKey: @"Devuan 6 (excalibur)",
++                kBundledRootFamilyKey: @"kali20264",
++                kBundledRootFamilyDisplayNameKey: @"Kali Linux 2026.4",
+                 kBundledRootTierKey: kBundledRootTierOfficial,
+             },
+         ] mutableCopy];
+@@ -963,8 +916,22 @@ static NSString *PreferredDefaultRootName(NSOrderedSet<NSString *> *roots) {
+     return self.bootRootOverride ?: self.defaultRoot;
+ }
+ 
++// This build's bundled Kali Linux filesystem (imported under the
++// "Kali-arm64" name) is the one it is meant to boot. An install upgraded from
++// a build that provisioned the empty AOK-Native root has roots installed but
++// none from Kali, so the first launch of this build runs the automatic Kali
++// import once (RootsTableViewController).
++- (BOOL)needsBundledKaliImport {
++    for (NSString *name in self.roots) {
++        NSDictionary<NSString *, NSString *> *choice = BundledRootChoiceMatchingName(name);
++        if ([choice[kBundledRootIdentifierKey] isEqualToString:@"devuan6arm64"])
++            return NO;
++    }
++    return YES;
++}
++
+ - (BOOL)needsInitialRootSelection {
+-    return self.roots.count == 0;
++    return self.roots.count == 0 || [self needsBundledKaliImport];
+ }
+ 
+ - (NSArray<NSDictionary<NSString *,NSString *> *> *)bundledRootChoices {
+diff --git a/app/RootsTableViewController.m b/app/RootsTableViewController.m
+index 6cebae6..4d3b46b 100644
+--- a/app/RootsTableViewController.m
++++ b/app/RootsTableViewController.m
+@@ -309,6 +309,11 @@ static void RootConfirmAndDelete(UIViewController *host, NSString *rootName,
+                     [self _completeRootSelectionWithName:Roots.instance.roots.lastObject];
+                     return;
+                 }
++                // The filesystem imported during initial selection (fresh
++                // install or the one-time Kali migration) is the one to boot;
++                // a pre-existing default root would otherwise win.
++                if (wasInitialSelection && Roots.instance.roots.count != 0)
++                    Roots.instance.defaultRoot = Roots.instance.roots.lastObject;
+                 [self finishInitialSelectionIfNeededFromEmptyState:wasInitialSelection];
+             }];
+         });
+@@ -489,6 +494,33 @@ static void RootConfirmAndDelete(UIViewController *host, NSString *rootName,
+     [self.tableView reloadData];
+ }
+ 
++// First launch (or a one-time upgrade from a build whose default was the
++// empty AOK-Native root): import the bundled Kali Linux filesystem right away,
++// using the normal progress screen, instead of stopping on a distribution
++// picker. "Choose Filesystem" (choosesRootOnSelection) still lists everything
++// and never auto-imports.
++- (void)viewDidAppear:(BOOL)animated {
++    [super viewDidAppear:animated];
++    static BOOL autoImportAttempted = NO;
++    if (autoImportAttempted || self.choosesRootOnSelection)
++        return;
++    if (!Roots.instance.needsInitialRootSelection)
++        return;
++    if (Roots.instance.initialBundledRootImportInProgress || Roots.instance.initialBundledRootImportError != nil)
++        return;
++    NSDictionary<NSString *, NSString *> *kali = nil;
++    for (NSDictionary<NSString *, NSString *> *choice in Roots.instance.bundledRootChoices) {
++        if ([choice[@"identifier"] isEqualToString:@"devuan6arm64"]) {
++            kali = choice;
++            break;
++        }
++    }
++    if (kali == nil)
++        return;
++    autoImportAttempted = YES;
++    [self startBundledImportChoice:kali];
++}
++
+ - (void)viewWillAppear:(BOOL)animated {
+     [super viewWillAppear:animated];
+     // Re-scan /AOK/persist/roots: archives may have been dropped in from the guest
+diff --git a/app/Theme.m b/app/Theme.m
+index 542d909..6c2c9f6 100644
+--- a/app/Theme.m
++++ b/app/Theme.m
+@@ -427,6 +427,18 @@ static Palette *paletteWithColors(NSString *foregroundColor, NSString *backgroun
+                                                         @[@"#1d202f", @"#f7768e", @"#9ece6a", @"#e0af68", @"#7aa2f7", @"#bb9af7", @"#7dcfff", @"#a9b1d6",
+                                                           @"#414868", @"#ff899d", @"#9fe044", @"#faba4a", @"#8db0ff", @"#c7a9ff", @"#a4daff", @"#c0caf5"])
+                             appearance:ThemeAppearance.alwaysDark],
++            // Kali Linux: deep navy background, Kali blue cursor and a dark
++            // palette tuned for the default Kali bash prompt and ls colours.
++            [[self alloc] initWithName:@"Kali Linux"
++                               palette:[[Palette alloc] initWithForegroundColor:@"#E6EDF7"
++                                                                backgroundColor:@"#0A0F1E"
++                                                                    cursorColor:@"#367BF0"
++                                                          colorPaletteOverrides:@[
++                                                              @"#1C2333", @"#F07178", @"#7FD962", @"#FFCB6B",
++                                                              @"#82AAFF", @"#C792EA", @"#89DDFF", @"#D6DEEB",
++                                                              @"#4B526D", @"#FF8B98", @"#A5E075", @"#FFD580",
++                                                              @"#9EC1FF", @"#D7A6F5", @"#A6E9FF", @"#FFFFFF"]]
++                            appearance:ThemeAppearance.alwaysDark],
+             // Because this is a hidden theme, it needs to be last. There's
+             // logic in UserPreferences and ThemesViewController which will not
+             // work correctly otherwise.
+diff --git a/app/UserPreferences.m b/app/UserPreferences.m
+index 7232938..62c66a7 100644
+--- a/app/UserPreferences.m
++++ b/app/UserPreferences.m
+@@ -296,7 +296,7 @@ void amd64_jit_preference_set(bool enabled) {
+             kPreferenceLLMToolMaxRoundsKey: @(20),
+             kPreferenceLLMHideThinkingKey: @(YES),
+             kPreferenceShortcutsRunCommandsEnabledKey: @(YES),
+-            kPreferenceFontSizeKey: @(12),
++            kPreferenceFontSizeKey: @(13),
+             // 1 = the height hterm measures, i.e. exactly what every build
+             // before this one did. Nobody's terminal moves until they ask.
+             kPreferenceLineHeightKey: @(1),
+@@ -347,18 +347,18 @@ void amd64_jit_preference_set(bool enabled) {
+             kPreferenceDisplayGamepadTiltCentreKey: @(DISPLAY_TILT_DEFAULT_CENTRE_DEGREES),
+             kPreferenceDisplayGamepadTiltReverseKey: @(0),
+             kPreferenceWorkspaceLaunchCountKey: @(1),
+-            kPreferenceThemeKey: @"Solarized",
++            kPreferenceThemeKey: @"Kali Linux",
+             kPreferenceLoginAsDefaultUserKey: @(NO),
+             kPreferenceForeignExecModeKey: @"root",
+         }];
+         // https://webkit.org/blog/10247/new-webkit-features-in-safari-13-1/
+         if (@available(iOS 13.4, *)) {
+             [_defaults registerDefaults:@{
+-                kPreferenceFontFamilyKey: kSystemMonospacedFontName,
++                kPreferenceFontFamilyKey: @"Sarasa Term SC",
+             }];
+         } else {
+             [_defaults registerDefaults:@{
+-                kPreferenceFontFamilyKey: @"Menlo",
++                kPreferenceFontFamilyKey: @"Sarasa Term SC",
+             }];
+         }
+         get_all_defaults_keys = get_all_defaults_keys_impl;
