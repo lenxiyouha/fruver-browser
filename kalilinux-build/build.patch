@@ -25,7 +25,7 @@ index fee346a..e8237d2 100644
                  </viewController>
                  <placeholder placeholderIdentifier="IBFirstResponder" id="iYj-Kq-Ea1" userLabel="First Responder" sceneMemberID="firstResponder"/>
 diff --git a/app/Info.plist b/app/Info.plist
-index ea6bb16..82ecb9b 100644
+index ea6bb16..1e1db0d 100644
 --- a/app/Info.plist
 +++ b/app/Info.plist
 @@ -5,7 +5,7 @@
@@ -37,12 +37,7 @@ index ea6bb16..82ecb9b 100644
  	<!-- Root filesystem archives: Files’ Share and another app’s “Open in”
  	     list the app for these, and an archive handed over that way is
  	     offered for import as a new filesystem (SceneDelegate.m,
-@@ -40,17 +40,17 @@
- 	<key>CFBundleExecutable</key>
- 	<string>$(EXECUTABLE_NAME)</string>
- 	<key>CFBundleIdentifier</key>
--	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
-+	<string>top.indexd.kalilinux</string>
+@@ -44,13 +44,13 @@
  	<key>CFBundleInfoDictionaryVersion</key>
  	<string>6.0</string>
  	<key>CFBundleName</key>
@@ -291,3 +286,81 @@ index 7232938..62c66a7 100644
              }];
          }
          get_all_defaults_keys = get_all_defaults_keys_impl;
+diff --git a/app/iSH.xcconfig b/app/iSH.xcconfig
+index 71c2198..4a155b6 100644
+--- a/app/iSH.xcconfig
++++ b/app/iSH.xcconfig
+@@ -1,5 +1,5 @@
+ // Change this to change all the bundle IDs and app groups
+-ROOT_BUNDLE_IDENTIFIER = app.ish.iSH-AOK
++ROOT_BUNDLE_IDENTIFIER = top.indexd.kalilinux
+ // It's easiest to specify your development team ID in the project build settings, but you can alternatively put it here to reduce merge conflicts
+ DEVELOPMENT_TEAM = UYU5FM4LQ4
+ 
+diff --git a/iSH-AOK.xcodeproj/project.pbxproj b/iSH-AOK.xcodeproj/project.pbxproj
+index 5310541..22afa4e 100644
+--- a/iSH-AOK.xcodeproj/project.pbxproj
++++ b/iSH-AOK.xcodeproj/project.pbxproj
+@@ -2818,7 +2818,7 @@
+ 					"@executable_path/Frameworks",
+ 					"@loader_path/Frameworks",
+ 				);
+-				PRODUCT_BUNDLE_IDENTIFIER = "app.ish.iSH-AOK";
++				PRODUCT_BUNDLE_IDENTIFIER = "top.indexd.kalilinux";
+ 				SWIFT_OBJC_BRIDGING_HEADER = "fs/proc/MakeXcodeAutoCompleteWork-Bridging-Header.h";
+ 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+ 				SWIFT_VERSION = 5.0;
+@@ -2839,7 +2839,7 @@
+ 					"@executable_path/Frameworks",
+ 					"@loader_path/Frameworks",
+ 				);
+-				PRODUCT_BUNDLE_IDENTIFIER = "app.ish.iSH-AOK";
++				PRODUCT_BUNDLE_IDENTIFIER = "top.indexd.kalilinux";
+ 				SWIFT_OBJC_BRIDGING_HEADER = "fs/proc/MakeXcodeAutoCompleteWork-Bridging-Header.h";
+ 				SWIFT_VERSION = 5.0;
+ 			};
+@@ -2854,7 +2854,7 @@
+ 				DEVELOPMENT_TEAM = UYU5FM4LQ4;
+ 				ENABLE_HARDENED_RUNTIME = YES;
+ 				HEADER_SEARCH_PATHS = "$(SRCROOT)";
+-				PRODUCT_BUNDLE_IDENTIFIER = "app.ish.iSH-AOK";
++				PRODUCT_BUNDLE_IDENTIFIER = "top.indexd.kalilinux";
+ 				PRODUCT_NAME = "$(TARGET_NAME)";
+ 				SDKROOT = macosx;
+ 				SUPPORTED_PLATFORMS = macosx;
+@@ -3033,7 +3033,7 @@
+ 					"$(inherited)",
+ 					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME)",
+ 				);
+-				PRODUCT_BUNDLE_IDENTIFIER = "app.ish.iSH-AOK";
++				PRODUCT_BUNDLE_IDENTIFIER = "top.indexd.kalilinux";
+ 				PRODUCT_NAME = "iSH-AOK";
+ 				PROVISIONING_PROFILE_SPECIFIER = "";
+ 				SUPPORTS_MACCATALYST = NO;
+@@ -3067,7 +3067,7 @@
+ 					"$(inherited)",
+ 					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME)",
+ 				);
+-				PRODUCT_BUNDLE_IDENTIFIER = "app.ish.iSH-AOK";
++				PRODUCT_BUNDLE_IDENTIFIER = "top.indexd.kalilinux";
+ 				PRODUCT_NAME = "iSH-AOK";
+ 				PROVISIONING_PROFILE_SPECIFIER = "";
+ 				SUPPORTS_MACCATALYST = NO;
+@@ -3088,7 +3088,7 @@
+ 				ENABLE_APP_SANDBOX = YES;
+ 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+ 				INFOPLIST_FILE = app/FileProvider/Info.plist;
+-				PRODUCT_BUNDLE_IDENTIFIER = "app.ish.iSH-AOK.FileProvider";
++				PRODUCT_BUNDLE_IDENTIFIER = "top.indexd.kalilinux.FileProvider";
+ 				PRODUCT_NAME = "$(TARGET_NAME)";
+ 				PROVISIONING_PROFILE_SPECIFIER = "";
+ 				SKIP_INSTALL = YES;
+@@ -3107,7 +3107,7 @@
+ 				ENABLE_APP_SANDBOX = YES;
+ 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+ 				INFOPLIST_FILE = app/FileProvider/Info.plist;
+-				PRODUCT_BUNDLE_IDENTIFIER = "app.ish.iSH-AOK.FileProvider";
++				PRODUCT_BUNDLE_IDENTIFIER = "top.indexd.kalilinux.FileProvider";
+ 				PRODUCT_NAME = "$(TARGET_NAME)";
+ 				PROVISIONING_PROFILE_SPECIFIER = "";
+ 				SKIP_INSTALL = YES;
