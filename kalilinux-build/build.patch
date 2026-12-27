@@ -24,6 +24,19 @@ index fee346a..e8237d2 100644
                      </view>
                  </viewController>
                  <placeholder placeholderIdentifier="IBFirstResponder" id="iYj-Kq-Ea1" userLabel="First Responder" sceneMemberID="firstResponder"/>
+diff --git a/app/FileProvider/iSHFileProvider.entitlements b/app/FileProvider/iSHFileProvider.entitlements
+index b91649a..409ac6c 100644
+--- a/app/FileProvider/iSHFileProvider.entitlements
++++ b/app/FileProvider/iSHFileProvider.entitlements
+@@ -4,7 +4,7 @@
+ <dict>
+ 	<key>com.apple.security.application-groups</key>
+ 	<array>
+-		<string>group.app.ish.iSH-AOK</string>
++		<string>group.top.indexd.kalilinux</string>
+ 	</array>
+ </dict>
+ </plist>
 diff --git a/app/Info.plist b/app/Info.plist
 index ea6bb16..1e1db0d 100644
 --- a/app/Info.plist
@@ -286,6 +299,19 @@ index 7232938..62c66a7 100644
              }];
          }
          get_all_defaults_keys = get_all_defaults_keys_impl;
+diff --git a/app/iSH.entitlements b/app/iSH.entitlements
+index e6bda33..0389a40 100644
+--- a/app/iSH.entitlements
++++ b/app/iSH.entitlements
+@@ -12,7 +12,7 @@
+ 	</array>
+ 	<key>com.apple.security.application-groups</key>
+ 	<array>
+-		<string>group.app.ish.iSH-AOK</string>
++		<string>group.top.indexd.kalilinux</string>
+ 	</array>
+ </dict>
+ </plist>
 diff --git a/app/iSH.xcconfig b/app/iSH.xcconfig
 index 71c2198..4a155b6 100644
 --- a/app/iSH.xcconfig
