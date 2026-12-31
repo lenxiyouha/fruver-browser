@@ -98,7 +98,7 @@ def strip_prioritized_toolbar(text: str) -> str:
         raise SystemExit("could not find end of prioritizedToolbarContent")
     if lines[end + 1].strip() != "#endif":
         raise SystemExit(f"unexpected line after property: {lines[end + 1]!r}")
-    del lines[start:end + 2]  # remove property and its enclosing #endif
+    del lines[start:end + 1]  # remove the property; keep the #endif that closes #if os(iOS)
     return "".join(lines)
 
 
