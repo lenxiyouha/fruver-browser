@@ -9,7 +9,7 @@ permissions:
 env:
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: 60
   UTM_REF: v5.0.9-2
-  SYSROOT_URL: https://github.com/lenxiyouha/fruver_browser/releases/download/utm-sysroot-v5.0.9-2/sysroot-ios-arm64.tgz
+  SYSROOT_URL: https://github.com/lenxiyouha/fruver_browser/releases/download/utm-sysroot-v5.0.9-2/sysroot.tgz
 
 jobs:
   build:
