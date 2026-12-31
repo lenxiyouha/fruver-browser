@@ -48,6 +48,18 @@ jobs:
           set -eux
           python3 winvm-build/apply_patch.py UTM
 
+      - name: Select compatible Xcode (SDK matched to UTM v5.0.9-2)
+        run: |
+          set -eux
+          ls /Applications | grep -i xcode || true
+          for v in Xcode_26.3.app Xcode_26.2.app Xcode_26.1.1.app; do
+            if [ -d "/Applications/$v" ]; then
+              sudo xcode-select -s "/Applications/$v"
+              break
+            fi
+          done
+          xcodebuild -version
+
       - name: Build UTM (iOS scheme, TCG JIT)
         run: |
           set -eux
