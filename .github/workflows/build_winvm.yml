@@ -1,0 +1,63 @@
+name: Build WinVM IPA (UTM iOS full, TCG JIT)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: 60
+  UTM_REF: v5.0.9-2
+  SYSROOT_URL: https://github.com/lenxiyouha/fruver_browser/releases/download/utm-sysroot-v5.0.9-2/sysroot-ios-arm64.tgz
+
+jobs:
+  build:
+    name: Build WinVM (UTM iOS arm64, JIT)
+    runs-on: macos-26
+    timeout-minutes: 350
+    steps:
+      - name: Checkout helpers
+        uses: actions/checkout@v4
+
+      - name: Checkout UTM source
+        uses: actions/checkout@v4
+        with:
+          repository: utmapp/UTM
+          ref: ${{ env.UTM_REF }}
+          submodules: recursive
+          path: UTM
+
+      - name: Restore Sysroot (ios-arm64, prebuilt QEMU deps)
+        run: |
+          set -eux
+          curl -fL --retry 3 -o "$RUNNER_TEMP/sysroot.tgz" "$SYSROOT_URL"
+          tar -xzf "$RUNNER_TEMP/sysroot.tgz" -C UTM
+          ls UTM/sysroot-ios-arm64
+
+      - name: Apply WinVM customization
+        run: |
+          set -eux
+          python3 winvm-build/apply_patch.py UTM
+
+      - name: Build UTM (iOS scheme, TCG JIT)
+        run: |
+          set -eux
+          cd UTM
+          ./scripts/build_utm.sh -k iphoneos -s iOS -a arm64 -o UTM
+
+      - name: Package unsigned IPA
+        run: |
+          set -eux
+          cd UTM
+          ./scripts/package.sh ipa UTM.xcarchive .
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp UTM.ipa "$GITHUB_WORKSPACE/out/WinVM-5.0.9.ipa"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: winvm-ipa
+          path: out/WinVM-5.0.9.ipa
+          if-no-files-found: error
+          upload-chunk-size: 1048576
