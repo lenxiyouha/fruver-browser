@@ -31,9 +31,17 @@ jobs:
       - name: Restore Sysroot (ios-arm64, prebuilt QEMU deps)
         run: |
           set -eux
-          curl -fL --retry 3 -o "$RUNNER_TEMP/sysroot.tgz" "$SYSROOT_URL"
-          tar -xzf "$RUNNER_TEMP/sysroot.tgz" -C UTM
-          ls UTM/sysroot-ios-arm64
+          cd "$RUNNER_TEMP"
+          ok=0
+          for i in 1 2 3 4 5; do
+            curl -fL --retry 5 --retry-all-errors --connect-timeout 20 \
+              -o sysroot.tgz "$SYSROOT_URL" && ok=1 && break
+            echo "download attempt $i failed; retrying in 20s"
+            sleep 20
+          done
+          [ "$ok" = "1" ] || { echo "sysroot download failed"; exit 1; }
+          tar -xzf sysroot.tgz -C "$GITHUB_WORKSPACE/UTM"
+          ls "$GITHUB_WORKSPACE/UTM/sysroot-ios-arm64"
 
       - name: Apply WinVM customization
         run: |
