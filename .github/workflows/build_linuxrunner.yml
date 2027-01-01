@@ -8,7 +8,7 @@ permissions:
 
 env:
   LR_REPO: mxhm11cr/LinuxRunner
-  LR_REF: f97a526a71a3e0cb7cd5a8d41b28d35a27f2ad9c
+  LR_REF: f97a5264a55344002222c26d5fa8732aac3c6f6c
 
 jobs:
   build:
