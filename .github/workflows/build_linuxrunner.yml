@@ -1,0 +1,78 @@
+name: Build LinuxRunner CN IPA (upstream + zh-CN + China mirrors)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LR_REPO: mxhm11cr/LinuxRunner
+  LR_REF: f97a526a71a3e0cb7cd5a8d41b28d35a27f2ad9c
+
+jobs:
+  build:
+    name: Build LinuxRunner (JIT helper, unsigned)
+    runs-on: macos-26
+    timeout-minutes: 350
+    steps:
+      - name: Checkout helpers
+        uses: actions/checkout@v4
+
+      - name: Checkout LinuxRunner source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.LR_REPO }}
+          ref: ${{ env.LR_REF }}
+          path: LinuxRunner
+          fetch-depth: 1
+
+      - name: Init required submodules (shallow)
+        run: |
+          set -eux
+          cd LinuxRunner
+          git submodule update --init --depth 1 -- deps/libapps deps/libarchive deps/glslang deps/spirv-cross
+          git submodule status deps/libapps deps/libarchive deps/glslang deps/spirv-cross
+
+      - name: Install build prerequisites
+        run: |
+          set -eux
+          brew install meson ninja cmake lld
+          rustup target add aarch64-apple-ios
+
+      - name: Apply China mirror patch
+        run: |
+          set -eux
+          python3 linuxrunner-build/patch_china_mirrors.py LinuxRunner
+
+      - name: Apply zh-CN localization patch
+        run: |
+          set -eux
+          if [ -f linuxrunner-build/patch_localize.py ]; then
+            python3 linuxrunner-build/patch_localize.py LinuxRunner
+          else
+            echo "no localization patch present, skipping"
+          fi
+
+      - name: Build unsigned IPA (with built-in JIT helper)
+        run: |
+          set -eux
+          cd LinuxRunner
+          python3 scripts/generate-gui-support-manifest.py --check
+          scripts/build-lr-pairing.sh
+          LINUXRUNNER_JIT=YES scripts/build-ipa.sh --unsigned
+
+      - name: Rename artifact
+        run: |
+          set -eux
+          mkdir -p out
+          cp LinuxRunner/build/releases/LinuxRunner.ipa out/LinuxRunner-CN-1.1.3.ipa
+          cp LinuxRunner/build/releases/SIGNING-STATUS.txt out/ 2>/dev/null || true
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: linuxrunner-cn-ipa
+          path: out/
+          if-no-files-found: error
+          upload-chunk-size: 1048576
