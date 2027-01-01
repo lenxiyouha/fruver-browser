@@ -54,6 +54,12 @@ jobs:
             echo "no localization patch present, skipping"
           fi
 
+      - name: Regenerate GUISupport manifest (after patches)
+        run: |
+          set -eux
+          cd LinuxRunner
+          python3 scripts/generate-gui-support-manifest.py
+
       - name: Build unsigned IPA (with built-in JIT helper)
         run: |
           set -eux
